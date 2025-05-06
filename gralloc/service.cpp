@@ -25,10 +25,18 @@
  * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
  * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * Changes from Qualcomm Innovation Center are provided under the following license:
+ * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
+
 #include <hidl/LegacySupport.h>
+#include <sched.h>
 
 #include "QtiAllocator.h"
+
+#define FIFO_BASED_DISPLAY_PRIORITY 2
 
 using android::hardware::configureRpcThreadpool;
 using android::hardware::joinRpcThreadpool;
@@ -39,7 +47,13 @@ int main(int, char **) {
 
   android::sp<IQtiAllocator4> service4 =
       new vendor::qti::hardware::display::allocator::V4_0::implementation::QtiAllocator();
-  android::hardware::setMinSchedulerPolicy(service4, SCHED_NORMAL, -20);
+  const int policy = SCHED_FIFO;
+  int priority = sched_get_priority_min(policy);
+  // Display priority is 2. Allocator binder thread priority should be always less than display
+  // priority to avoid framedrops and janks.
+  if (priority < FIFO_BASED_DISPLAY_PRIORITY) {
+    android::hardware::setMinSchedulerPolicy(service4, policy, priority);
+  }
   if (service4->registerAsService() != android::OK) {
     ALOGE("Cannot register QTI Allocator 4 service");
     return -EINVAL;
