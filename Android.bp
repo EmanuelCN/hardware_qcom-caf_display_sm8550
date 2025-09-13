@@ -114,6 +114,9 @@ qtidisplay_cc_defaults {
         "libcutils",
         "libutils",
     ],
+    lto: {
+        thin: true,
+    },
     tidy: true,
     tidy_checks: [
         "-*",
