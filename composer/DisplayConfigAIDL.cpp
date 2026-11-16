@@ -100,9 +100,9 @@ sdm::HWCDisplay::DisplayStatus MapExternalStatus(ExternalStatus status) {
   return sdm::HWCDisplay::kDisplayStatusInvalid;
 }
 
-bool WaitForResourceNeeded(HWC2::PowerMode prev_mode, HWC2::PowerMode new_mode) {
-  return ((prev_mode == HWC2::PowerMode::Off) &&
-          (new_mode == HWC2::PowerMode::On || new_mode == HWC2::PowerMode::Doze));
+bool WaitForResourceNeeded(PowerMode prev_mode, PowerMode new_mode) {
+  return ((prev_mode == PowerMode::OFF) &&
+          (new_mode == PowerMode::ON || new_mode == PowerMode::DOZE));
 }
 
 ScopedAStatus DisplayConfigAIDL::isDisplayConnected(DisplayType dpy, bool* connected) {
@@ -305,7 +305,7 @@ ScopedAStatus DisplayConfigAIDL::getHDRCapabilities(DisplayType dpy, HDRCapsPara
     float out_min_luminance = 0.0f;
     if (hwc_display->GetHdrCapabilities(&out_num_types, nullptr, &out_max_luminance,
                                         &out_max_average_luminance, &out_min_luminance)
-                                        != HWC2::Error::None) {
+                                        != HWC3::Error::None) {
       break;
     }
     if (!out_num_types) {
@@ -318,7 +318,7 @@ ScopedAStatus DisplayConfigAIDL::getHDRCapabilities(DisplayType dpy, HDRCapsPara
 
     if (hwc_display->GetHdrCapabilities(&out_num_types, caps->supportedHdrTypes.data(),
                                         &out_max_luminance, &out_max_average_luminance,
-                                        &out_min_luminance) == HWC2::Error::None) {
+                                        &out_min_luminance) == HWC3::Error::None) {
       error = 0;
     }
   } while (false);
@@ -449,8 +449,8 @@ ScopedAStatus DisplayConfigAIDL::getActiveBuiltinDisplayAttributes(Attributes* a
   } else {
     if (hwc_session_->hwc_display_[disp_id]) {
       uint32_t config_index = 0;
-      HWC2::Error ret = hwc_session_->hwc_display_[disp_id]->GetActiveConfig(&config_index);
-      if (ret != HWC2::Error::None) {
+      HWC3::Error ret = hwc_session_->hwc_display_[disp_id]->GetActiveConfig(&config_index);
+      if (ret != HWC3::Error::None) {
         return ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
       }
       sdm::DisplayConfigVariableInfo var_info;
@@ -538,7 +538,7 @@ ScopedAStatus DisplayConfigAIDL::createVirtualDisplay(int width, int height, int
   hwc2_display_t active_builtin_disp_id = hwc_session_->GetActiveBuiltinDisplay();
   auto status = hwc_session_->CreateVirtualDisplayObj(width, height, &format,
                                                     &virtual_id);
-  if (status == HWC2::Error::None) {
+  if (status == HWC3::Error::None) {
     ALOGI("%s, Created virtual display id:%" PRIu64 ", res: %dx%d",
           __FUNCTION__, virtual_id, width, height);
 
@@ -546,7 +546,7 @@ ScopedAStatus DisplayConfigAIDL::createVirtualDisplay(int width, int height, int
       hwc_session_->WaitForResources(true, active_builtin_disp_id, virtual_id);
     }
   } else {
-    ALOGE("%s: Failed to create virtual display: %s", __FUNCTION__, to_string(status).c_str());
+    ALOGE("%s: Failed to create virtual display: %s", __FUNCTION__, sdm::to_string(status).c_str());
   }
 
   return ScopedAStatus::ok();

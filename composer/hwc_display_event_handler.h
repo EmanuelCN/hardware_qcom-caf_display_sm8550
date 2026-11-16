@@ -42,9 +42,9 @@ namespace sdm {
 class HWCDisplayEventHandler {
  public:
   virtual void DisplayPowerReset() = 0;
-  virtual void PerformQsyncCallback(hwc2_display_t display, bool qsync_enabled,
+  virtual void PerformQsyncCallback(Display display, bool qsync_enabled,
                                     uint32_t refresh_rate, uint32_t qsync_refresh_rate) = 0;
-  virtual void VmReleaseDone(hwc2_display_t display) = 0;
+  virtual void VmReleaseDone(Display display) = 0;
   virtual int NotifyCwbDone(int dpy_index, int32_t status, uint64_t handle_id) = 0;
 
  protected:

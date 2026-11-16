@@ -46,22 +46,22 @@ class HWCDisplayVirtual : public HWCDisplay {
   static void Destroy(HWCDisplay *hwc_display);
   virtual int Init();
   virtual int Deinit();
-  virtual HWC2::Error Present(shared_ptr<Fence> *out_retire_fence);
-  virtual HWC2::Error SetFrameDumpConfig(uint32_t count, uint32_t bit_mask_layer_type,
+  virtual HWC3::Error Present(shared_ptr<Fence> *out_retire_fence);
+  virtual HWC3::Error SetFrameDumpConfig(uint32_t count, uint32_t bit_mask_layer_type,
                                          int32_t format, CwbConfig &cwb_config);
-  virtual HWC2::Error GetDisplayType(int32_t *out_type);
-  virtual HWC2::Error SetColorMode(ColorMode mode);
-  virtual HWC2::Error SetColorModeWithRenderIntent(ColorMode mode, RenderIntent intent);
-  virtual HWC2::Error SetOutputBuffer(buffer_handle_t buf, shared_ptr<Fence> release_fence);
-  virtual HWC2::Error DumpVDSBuffer();
+  virtual HWC3::Error GetDisplayType(int32_t *out_type);
+  virtual HWC3::Error SetColorMode(ColorMode mode);
+  virtual HWC3::Error SetColorModeWithRenderIntent(ColorMode mode, RenderIntent intent);
+  virtual HWC3::Error SetOutputBuffer(buffer_handle_t buf, shared_ptr<Fence> release_fence);
+  virtual HWC3::Error DumpVDSBuffer();
   bool NeedsGPUBypass();
-  virtual HWC2::Error PreValidateDisplay(bool *exit_validate);
-  virtual HWC2::Error CommitOrPrepare(bool validate_only, shared_ptr<Fence> *out_retire_fence,
+  virtual HWC3::Error PreValidateDisplay(bool *exit_validate);
+  virtual HWC3::Error CommitOrPrepare(bool validate_only, shared_ptr<Fence> *out_retire_fence,
                                       uint32_t *out_num_types, uint32_t *out_num_requests,
                                       bool *needs_commit);
   HWCDisplayVirtual(CoreInterface *core_intf, HWCBufferAllocator *buffer_allocator,
-                    HWCCallbacks *callbacks, hwc2_display_t id, int32_t sdm_id,
-                    uint32_t width, uint32_t height);
+                    HWCCallbacks *callbacks, Display id, int32_t sdm_id, uint32_t width,
+                    uint32_t height);
 
  protected:
   uint32_t width_ = 0;

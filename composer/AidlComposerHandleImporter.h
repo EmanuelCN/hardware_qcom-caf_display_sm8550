@@ -17,8 +17,15 @@
  * limitations under the License.
  */
 
-#ifndef __QTICOMPOSERHANDLEIMPORTER_H__
-#define __QTICOMPOSERHANDLEIMPORTER_H__
+/*
+ * Changes from Qualcomm Innovation Center are provided under the following license:
+ *
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
+#ifndef __AIDLCOMPOSERHANDLEIMPORTER_H__
+#define __AIDLCOMPOSERHANDLEIMPORTER_H__
 
 #include <android/hardware/graphics/mapper/4.0/IMapper.h>
 #include <utils/Mutex.h>
@@ -26,12 +33,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+namespace aidl {
 namespace vendor {
 namespace qti {
 namespace hardware {
 namespace display {
-namespace composer {
-namespace V3_1 {
+namespace composer3 {
 
 #define MAX_INO_VALS 100
 
@@ -47,7 +54,7 @@ class ComposerHandleImporter {
   // In IComposer, any buffer_handle_t is owned by the caller and we need to
   // make a clone for hwcomposer2.  We also need to translate empty handle
   // to nullptr.  This function does that, in-place.
-  bool importBuffer(buffer_handle_t& handle);
+  bool importBuffer(buffer_handle_t &handle);
   void freeBuffer(buffer_handle_t handle);
   void initialize();
   void cleanup();
@@ -62,11 +69,11 @@ class ComposerHandleImporter {
   sp<IMapper> mMapper;
 };
 
-}  // namespace V3_1
-}  // namespace composer
+}  // namespace composer3
 }  // namespace display
 }  // namespace hardware
 }  // namespace qti
 }  // namespace vendor
+}  // namespace aidl
 
-#endif  // __QTICOMPOSERHANDLEIMPORTER_H__
+#endif  // __AIDLCOMPOSERHANDLEIMPORTER_H__

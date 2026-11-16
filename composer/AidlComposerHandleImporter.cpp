@@ -17,25 +17,32 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center are provided under the following license:
+ *
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include <log/log.h>
 
-#include "QtiComposerHandleImporter.h"
+#include "AidlComposerHandleImporter.h"
 #include <cutils/properties.h>
 #include "display_properties.h"
 
+namespace aidl {
 namespace vendor {
 namespace qti {
 namespace hardware {
 namespace display {
-namespace composer {
-namespace V3_1 {
+namespace composer3 {
 
 using android::hardware::graphics::mapper::V4_0::Error;
 
 ComposerHandleImporter::ComposerHandleImporter() : mInitialized(false) {}
 
 void ComposerHandleImporter::initialize() {
-    // allow only one client
+  // allow only one client
   if (mInitialized) {
     return;
   }
@@ -99,7 +106,7 @@ void ComposerHandleImporter::InoFdMapRemove(int fd) {
 // In IComposer, any buffer_handle_t is owned by the caller and we need to
 // make a clone for hwcomposer2.  We also need to translate empty handle
 // to nullptr.  This function does that, in-place.
-bool ComposerHandleImporter::importBuffer(buffer_handle_t& handle) {
+bool ComposerHandleImporter::importBuffer(buffer_handle_t &handle) {
   if (!handle) {
     return true;
   }
@@ -174,9 +181,9 @@ void ComposerHandleImporter::freeBuffer(buffer_handle_t handle) {
   }
 }
 
-}  // namespace V3_1
-}  // namespace composer
+}  // namespace composer3
 }  // namespace display
 }  // namespace hardware
 }  // namespace qti
 }  // namespace vendor
+}  // namespace aidl

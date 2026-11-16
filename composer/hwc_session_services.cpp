@@ -80,9 +80,9 @@ int MapDisplayType(DispType dpy) {
   return -EINVAL;
 }
 
-bool WaitForResourceNeeded(HWC2::PowerMode prev_mode, HWC2::PowerMode new_mode) {
-  return ((prev_mode == HWC2::PowerMode::Off) &&
-          (new_mode == HWC2::PowerMode::On || new_mode == HWC2::PowerMode::Doze));
+bool WaitForResourceNeeded(PowerMode prev_mode, PowerMode new_mode) {
+  return ((prev_mode == PowerMode::OFF) &&
+          (new_mode == PowerMode::ON || new_mode == PowerMode::DOZE));
 }
 
 HWCDisplay::DisplayStatus MapExternalStatus(DisplayConfig::ExternalStatus status) {
@@ -125,8 +125,7 @@ void HWCSession::UnRegisterClientContext(DisplayConfig::ConfigInterface *intf) {
 }
 
 HWCSession::DisplayConfigImpl::DisplayConfigImpl(
-                               std::weak_ptr<DisplayConfig::ConfigCallback> callback,
-                               HWCSession *hwc_session) {
+    std::weak_ptr<DisplayConfig::ConfigCallback> callback, HWCSession *hwc_session) {
   callback_ = callback;
   hwc_session_ = hwc_session;
 }
@@ -173,7 +172,7 @@ int HWCSession::SetDisplayStatus(int disp_id, HWCDisplay::DisplayStatus status) 
   }
 
   if (status == HWCDisplay::kDisplayStatusResume || status == HWCDisplay::kDisplayStatusPause) {
-    hwc2_display_t active_builtin_disp_id = GetActiveBuiltinDisplay();
+    Display active_builtin_disp_id = GetActiveBuiltinDisplay();
     if (active_builtin_disp_id < HWCCallbacks::kNumRealDisplays) {
       callbacks_.Refresh(active_builtin_disp_id);
     }
@@ -340,7 +339,7 @@ int HWCSession::DisplayConfigImpl::GetPanelBrightness(uint32_t *level) {
   float brightness = -1.0f;
   int error = -EINVAL;
 
-  error = hwc_session_->getDisplayBrightness(HWC_DISPLAY_PRIMARY, &brightness);
+  error = INT(hwc_session_->getDisplayBrightness(HWC_DISPLAY_PRIMARY, &brightness));
   if (brightness == -1.0f) {
     *level = 0;
   } else {
@@ -431,7 +430,7 @@ int HWCSession::DisplayConfigImpl::ControlPartialUpdate(DispType dpy, bool enabl
 }
 
 int HWCSession::ToggleScreenUpdate(bool on) {
-  hwc2_display_t active_builtin_disp_id = GetActiveBuiltinDisplay();
+  Display active_builtin_disp_id = GetActiveBuiltinDisplay();
 
   if (active_builtin_disp_id >= HWCCallbacks::kNumDisplays) {
     DLOGE("No active displays");
@@ -503,8 +502,8 @@ int HWCSession::DisplayConfigImpl::GetHDRCapabilities(DispType dpy,
     float out_max_average_luminance = 0.0f;
     float out_min_luminance = 0.0f;
     if (hwc_display->GetHdrCapabilities(&out_num_types, nullptr, &out_max_luminance,
-                                        &out_max_average_luminance, &out_min_luminance)
-                                        != HWC2::Error::None) {
+                                        &out_max_average_luminance,
+                                        &out_min_luminance) != HWC3::Error::None) {
       break;
     }
     if (!out_num_types) {
@@ -517,7 +516,7 @@ int HWCSession::DisplayConfigImpl::GetHDRCapabilities(DispType dpy,
 
     if (hwc_display->GetHdrCapabilities(&out_num_types, caps->supported_hdr_types.data(),
                                         &out_max_luminance, &out_max_average_luminance,
-                                        &out_min_luminance) == HWC2::Error::None) {
+                                        &out_min_luminance) == HWC3::Error::None) {
       error = 0;
     }
   } while (false);
@@ -568,7 +567,7 @@ int HWCSession::DisplayConfigImpl::DisplayBWTransactionPending(bool *status) {
 }
 
 int HWCSession::ControlIdlePowerCollapse(bool enable, bool synchronous) {
-  hwc2_display_t active_builtin_disp_id = GetActiveBuiltinDisplay();
+  Display active_builtin_disp_id = GetActiveBuiltinDisplay();
   if (active_builtin_disp_id >= HWCCallbacks::kNumDisplays) {
     DLOGW("No active displays");
     return 0;
@@ -579,8 +578,8 @@ int HWCSession::ControlIdlePowerCollapse(bool enable, bool synchronous) {
     if (hwc_display_[active_builtin_disp_id]) {
       if (!enable) {
         if (!idle_pc_ref_cnt_) {
-          auto err = hwc_display_[active_builtin_disp_id]->ControlIdlePowerCollapse(enable,
-                                                                                    synchronous);
+          auto err =
+              hwc_display_[active_builtin_disp_id]->ControlIdlePowerCollapse(enable, synchronous);
           if (err != kErrorNone) {
             return (err == kErrorNotSupported) ? 0 : -EINVAL;
           }
@@ -589,8 +588,8 @@ int HWCSession::ControlIdlePowerCollapse(bool enable, bool synchronous) {
         idle_pc_ref_cnt_++;
       } else if (idle_pc_ref_cnt_ > 0) {
         if (!(idle_pc_ref_cnt_ - 1)) {
-          auto err = hwc_display_[active_builtin_disp_id]->ControlIdlePowerCollapse(enable,
-                                                                                    synchronous);
+          auto err =
+              hwc_display_[active_builtin_disp_id]->ControlIdlePowerCollapse(enable, synchronous);
           if (err != kErrorNone) {
             return (err == kErrorNotSupported) ? 0 : -EINVAL;
           }
@@ -637,11 +636,11 @@ int HWCSession::IsWbUbwcSupported(bool *value) {
 
 int32_t HWCSession::getDisplayBrightness(uint32_t display, float *brightness) {
   if (!brightness) {
-    return HWC2_ERROR_BAD_PARAMETER;
+    return INT32(HWC3::Error::BadParameter);
   }
 
   if (display >= HWCCallbacks::kNumDisplays) {
-    return HWC2_ERROR_BAD_DISPLAY;
+    return INT32(HWC3::Error::BadDisplay);
   }
 
   SEQUENCE_WAIT_SCOPE_LOCK(locker_[display]);
@@ -661,11 +660,11 @@ int32_t HWCSession::getDisplayBrightness(uint32_t display, float *brightness) {
 
 int32_t HWCSession::getDisplayMaxBrightness(uint32_t display, uint32_t *max_brightness_level) {
   if (!max_brightness_level) {
-    return HWC2_ERROR_BAD_PARAMETER;
+    return INT32(HWC3::Error::BadParameter);
   }
 
   if (display >= HWCCallbacks::kNumDisplays) {
-    return HWC2_ERROR_BAD_DISPLAY;
+    return INT32(HWC3::Error::BadDisplay);
   }
 
   int32_t error = -EINVAL;
@@ -729,27 +728,27 @@ int HWCSession::UnregisterCallbackClient(const int64_t client_handle) {
 }
 
 int HWCSession::DisplayConfigImpl::SetDisplayAnimating(uint64_t display_id, bool animating) {
-  return hwc_session_->CallDisplayFunction(display_id, &HWCDisplay::SetDisplayAnimating, animating);
+  return INT(
+      hwc_session_->CallDisplayFunction(display_id, &HWCDisplay::SetDisplayAnimating, animating));
 }
 
 int HWCSession::DisplayConfigImpl::GetWriteBackCapabilities(bool *isWbUbwcSupported) {
   return hwc_session_->IsWbUbwcSupported(isWbUbwcSupported);
 }
 
-int HWCSession::SetDisplayDppsAdROI(uint32_t display_id, uint32_t h_start,
-                                    uint32_t h_end, uint32_t v_start, uint32_t v_end,
-                                    uint32_t factor_in, uint32_t factor_out) {
-  return CallDisplayFunction(display_id,
-                             &HWCDisplay::SetDisplayDppsAdROI, h_start, h_end, v_start, v_end,
-                             factor_in, factor_out);
+int HWCSession::SetDisplayDppsAdROI(uint32_t display_id, uint32_t h_start, uint32_t h_end,
+                                    uint32_t v_start, uint32_t v_end, uint32_t factor_in,
+                                    uint32_t factor_out) {
+  return INT(CallDisplayFunction(display_id, &HWCDisplay::SetDisplayDppsAdROI, h_start, h_end,
+                                 v_start, v_end, factor_in, factor_out));
 }
 
 int HWCSession::DisplayConfigImpl::SetDisplayDppsAdROI(uint32_t display_id, uint32_t h_start,
                                                        uint32_t h_end, uint32_t v_start,
                                                        uint32_t v_end, uint32_t factor_in,
                                                        uint32_t factor_out) {
-  return hwc_session_->SetDisplayDppsAdROI(display_id, h_start, h_end, v_start, v_end,
-                                           factor_in, factor_out);
+  return hwc_session_->SetDisplayDppsAdROI(display_id, h_start, h_end, v_start, v_end, factor_in,
+                                           factor_out);
 }
 
 int HWCSession::DisplayConfigImpl::UpdateVSyncSourceOnPowerModeOff() {
@@ -826,15 +825,15 @@ int HWCSession::DisplayConfigImpl::GetDebugProperty(const std::string prop_name,
 int HWCSession::DisplayConfigImpl::GetActiveBuiltinDisplayAttributes(
                                                     DisplayConfig::Attributes *attr) {
   int error = -EINVAL;
-  hwc2_display_t disp_id = hwc_session_->GetActiveBuiltinDisplay();
+  Display disp_id = hwc_session_->GetActiveBuiltinDisplay();
 
   if (disp_id >= HWCCallbacks::kNumDisplays) {
     DLOGE("Invalid display = %d", UINT32(disp_id));
   } else {
     if (hwc_session_->hwc_display_[disp_id]) {
       uint32_t config_index = 0;
-      HWC2::Error ret = hwc_session_->hwc_display_[disp_id]->GetActiveConfig(&config_index);
-      if (ret != HWC2::Error::None) {
+      HWC3::Error ret = hwc_session_->hwc_display_[disp_id]->GetActiveConfig(&config_index);
+      if (ret != HWC3::Error::None) {
         goto err;
       }
       DisplayConfigVariableInfo var_info;
@@ -864,8 +863,8 @@ int HWCSession::DisplayConfigImpl::SetPanelLuminanceAttributes(uint32_t disp_id,
   }
 
   // check for out of range luminance values
-  if (pan_min_lum <= 0.0f || pan_min_lum >= 1.0f ||
-      pan_max_lum <= 100.0f || pan_max_lum >= 1000.0f) {
+  if (pan_min_lum <= 0.0f || pan_min_lum >= 1.0f || pan_max_lum <= 100.0f ||
+      pan_max_lum >= 1000.0f) {
     return -EINVAL;
   }
 
@@ -946,11 +945,11 @@ int HWCSession::DisplayConfigImpl::SetCWBOutputBuffer(uint32_t disp_id,
   }
 
   auto err = hwc_session_->CheckWbAvailability();
-  if (err != HWC2::Error::None) {
+  if (err != HWC3::Error::None) {
     return -1;
   }
 
-  hwc2_display_t disp_type = HWC_DISPLAY_PRIMARY;
+  Display disp_type = HWC_DISPLAY_PRIMARY;
   int dpy_index = -1;
   if (disp_id == UINT32(DisplayConfig::DisplayType::kPrimary)) {
     dpy_index = hwc_session_->GetDisplayIndex(qdutils::DISPLAY_PRIMARY);
@@ -971,8 +970,10 @@ int HWCSession::DisplayConfigImpl::SetCWBOutputBuffer(uint32_t disp_id,
   }
 
   if (dpy_index >= HWCCallbacks::kNumDisplays) {
-    DLOGW("Display index (%d) for display(%d) is out of bound for "
-          "maximum displays supported(%d).", dpy_index, disp_id, HWCCallbacks::kNumDisplays);
+    DLOGW(
+        "Display index (%d) for display(%d) is out of bound for "
+        "maximum displays supported(%d).",
+        dpy_index, disp_id, HWCCallbacks::kNumDisplays);
     return -1;
   }
 
@@ -980,8 +981,8 @@ int HWCSession::DisplayConfigImpl::SetCWBOutputBuffer(uint32_t disp_id,
   {
     SCOPE_LOCK(hwc_session_->locker_[dpy_index]);
     if (!hwc_session_->hwc_display_[dpy_index]) {
-      DLOGW("Display is not created yet with display index = %d and display id = %d!",
-            dpy_index, disp_id);
+      DLOGE("Display is not created yet with display index = %d and display id = %d!", dpy_index,
+            disp_id);
       return -1;
     }
   }
@@ -1003,20 +1004,20 @@ int HWCSession::DisplayConfigImpl::SetCWBOutputBuffer(uint32_t disp_id,
 
 int32_t HWCSession::CWB::PostBuffer(std::weak_ptr<DisplayConfig::ConfigCallback> callback,
                                     const CwbConfig &cwb_config, const native_handle_t *buffer,
-                                    hwc2_display_t display_type, int dpy_index) {
-  HWC2::Error error = HWC2::Error::None;
+                                    Display display_type, int dpy_index) {
+  HWC3::Error error = HWC3::Error::None;
   auto& session_map = display_cwb_session_map_[dpy_index];
   std::shared_ptr<QueueNode> node = nullptr;
   uint64_t node_handle_id = 0;
   void *hdl = const_cast<native_handle_t *>(buffer);
-  auto err = gralloc::GetMetaDataValue(hdl, (int64_t)StandardMetadataType::BUFFER_ID,
-                                       &node_handle_id);
+  auto err =
+      gralloc::GetMetaDataValue(hdl, (int64_t)StandardMetadataType::BUFFER_ID, &node_handle_id);
   if (err != gralloc::Error::NONE || node_handle_id == 0) {
-    error = HWC2::Error::BadLayer;
+    error = HWC3::Error::BadLayer;
     DLOGE("Buffer handle id retrieval failed!");
   }
 
-  if (error == HWC2::Error::None) {
+  if (error == HWC3::Error::None) {
     node = std::make_shared<QueueNode>(callback, cwb_config, buffer, display_type, node_handle_id);
     if (node) {
       // Keep CWB request handling related resources in a requested display context.
@@ -1026,7 +1027,7 @@ int32_t HWCSession::CWB::PostBuffer(std::weak_ptr<DisplayConfig::ConfigCallback>
       // buffer is already present in queue.
       for (auto& qnode : session_map.queue) {
         if (qnode->handle_id == node_handle_id) {
-          error = HWC2::Error::BadParameter;
+          error = HWC3::Error::BadParameter;
           DLOGW("CWB Buffer with handle id %lu is already available in Queue for processing!",
                 node_handle_id);
           break;
@@ -1037,28 +1038,28 @@ int32_t HWCSession::CWB::PostBuffer(std::weak_ptr<DisplayConfig::ConfigCallback>
       // If cwb queue is empty, async task has not either started or async task has finished
       // processing previously queued cwb requests. Start new async task on such a case as
       // currently running async task will automatically desolve without processing more requests.
-      if (error == HWC2::Error::None) {
+      if (error == HWC3::Error::None) {
         session_map.queue.push_back(node);
       }
     } else {
-      error = HWC2::Error::BadParameter;
+      error = HWC3::Error::BadParameter;
       DLOGE("Unable to allocate node for CWB request(handle id: %lu)!", node_handle_id);
     }
   }
 
-  if (error == HWC2::Error::None) {
+  if (error == HWC3::Error::None) {
     SCOPE_LOCK(hwc_session_->locker_[dpy_index]);
     // Get display instance using display type.
     HWCDisplay *hwc_display = hwc_session_->hwc_display_[dpy_index];
     if (!hwc_display) {
-      error = HWC2::Error::BadDisplay;
+      error = HWC3::Error::BadDisplay;
     } else {
       // Send CWB request to CWB Manager
       error = hwc_display->SetReadbackBuffer(buffer, nullptr, cwb_config, kCWBClientExternal);
     }
   }
 
-  if (error == HWC2::Error::None) {
+  if (error == HWC3::Error::None) {
     DLOGV_IF(kTagCwb, "Successfully configured CWB buffer(handle id: %lu).", node_handle_id);
   } else {
     // Need to close and delete the cloned native handle on CWB request rejection/failure and
@@ -1182,7 +1183,7 @@ int HWCSession::NotifyCwbDone(int dpy_index, int32_t status, uint64_t handle_id)
     return cwb_.OnCWBDone(dpy_index, status, handle_id);
 }
 
-bool HWCSession::CWB::IsCwbActiveOnDisplay(hwc2_display_t disp_type) {
+bool HWCSession::CWB::IsCwbActiveOnDisplay(Display disp_type) {
 
   int dpy_index = -1;
   if (disp_type == HWC_DISPLAY_PRIMARY) {
@@ -1257,20 +1258,18 @@ int HWCSession::DisplayConfigImpl::IsAsyncVDSCreationSupported(bool *supported) 
 int HWCSession::DisplayConfigImpl::CreateVirtualDisplay(uint32_t width, uint32_t height,
                                                         int32_t format) {
   if (!hwc_session_->async_vds_creation_) {
-    return HWC2_ERROR_UNSUPPORTED;
+    return INT(HWC3::Error::Unsupported);
   }
 
   if (!width || !height) {
-    return HWC2_ERROR_BAD_PARAMETER;
+    return INT(HWC3::Error::BadParameter);
   }
 
-  hwc2_display_t active_builtin_disp_id = hwc_session_->GetActiveBuiltinDisplay();
-  hwc2_display_t virtual_id;
-  auto status = hwc_session_->CreateVirtualDisplayObj(width, height, &format,
-                                                      &virtual_id);
-  if (status == HWC2::Error::None) {
-    DLOGI("[async] Created virtual display id:%" PRIu64 ", res: %dx%d",
-          virtual_id, width, height);
+  Display active_builtin_disp_id = hwc_session_->GetActiveBuiltinDisplay();
+  Display virtual_id;
+  auto status = hwc_session_->CreateVirtualDisplayObj(width, height, &format, &virtual_id);
+  if (status == HWC3::Error::None) {
+    DLOGI("[async] Created virtual display id:%" PRIu64 ", res: %dx%d", virtual_id, width, height);
     if (active_builtin_disp_id < HWCCallbacks::kNumRealDisplays) {
       hwc_session_->WaitForResources(true, active_builtin_disp_id, virtual_id);
     }

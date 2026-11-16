@@ -55,6 +55,7 @@ namespace config {
 using ::android::binder::Status;
 using ndk::ScopedAStatus;
 using sdm::HWCSession;
+namespace HWC3 = sdm::HWC3;
 
 class DisplayConfigCallback : public BnDisplayConfigCallback {
   public:
