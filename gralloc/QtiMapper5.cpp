@@ -702,9 +702,96 @@ int32_t QtiMapper5Legacy::getMetadata(buffer_handle_t _Nonnull buffer,
             : outDataSize;
     ALOGD_IF(enable_logs, "%s: Buffer: %p MetadataType(vendor): %ld ExpectedSize: %ld",
              __FUNCTION__, buffer, metadataType.value, expected_size);
-    return (GetMetadataPrivate(buffer, metadataType.value, outData, outDataSize, false));
+    return GetVendorMetadataRaw(buffer, metadataType.value, outData, outDataSize);
   }
   return -AIMAPPER_ERROR_UNSUPPORTED;
+}
+
+/*
+ * Stable-C (mapper 5) clients such as the Adreno driver read QTI vendor metadata as raw values
+ * of the sizes in type_to_size_, keyed by SnapMetadataType. The gralloc4 back-end encodes
+ * vendor metadata as gralloc4 byte streams (type header + payload) and does not know the
+ * SnapAlloc-only types, so without SnapAlloc every such query fails. Answer the SnapAlloc-only
+ * types from the private handle, and strip the gralloc4 header from the scalar types that keep
+ * their meaning and payload between the two back-ends.
+ */
+int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHandle,
+                                               int64_t metadataType, void *_Nonnull outData,
+                                               size_t outDataSize) {
+  if (!bufferHandle || private_handle_t::validate(bufferHandle)) {
+    return -AIMAPPER_ERROR_BAD_BUFFER;
+  }
+  if (!buf_mgr_) {
+    return -AIMAPPER_ERROR_NO_RESOURCES;
+  }
+  auto hnd = QTI_HANDLE_CONST(bufferHandle);
+
+  auto put = [&](const void *value, size_t size) -> int32_t {
+    if (outDataSize >= size) {
+      memcpy(outData, value, size);
+    }
+    return static_cast<int32_t>(size);
+  };
+
+  switch (static_cast<SnapMetadataType>(metadataType)) {
+    case SnapMetadataType::ALLOCATION_SIZE: {
+      uint32_t allocation_size = hnd->size;
+      return put(&allocation_size, sizeof(allocation_size));
+    }
+    case SnapMetadataType::IS_UBWC: {
+      int32_t is_ubwc = (hnd->flags & (qtigralloc::PRIV_FLAGS_UBWC_ALIGNED |
+                                       qtigralloc::PRIV_FLAGS_UBWC_ALIGNED_PI)) ? 1 : 0;
+      return put(&is_ubwc, sizeof(is_ubwc));
+    }
+    case SnapMetadataType::IS_TILE_RENDERED: {
+      int32_t is_tile_rendered = (hnd->flags & qtigralloc::PRIV_FLAGS_TILE_RENDERED) ? 1 : 0;
+      return put(&is_tile_rendered, sizeof(is_tile_rendered));
+    }
+    case SnapMetadataType::IS_CACHED: {
+      int32_t is_cached = (hnd->flags & qtigralloc::PRIV_FLAGS_CACHED) ? 1 : 0;
+      return put(&is_cached, sizeof(is_cached));
+    }
+    case SnapMetadataType::PIXEL_FORMAT_ALLOCATED: {
+      // SnapPixelFormat keeps the HAL/QTI pixel format values; UBWC is reported by IS_UBWC.
+      int32_t format = hnd->format;
+      return put(&format, sizeof(format));
+    }
+    case SnapMetadataType::VT_TIMESTAMP:
+    case SnapMetadataType::PP_PARAM_INTERLACED:
+    case SnapMetadataType::VIDEO_PERF_MODE:
+    case SnapMetadataType::REFRESH_RATE:
+    case SnapMetadataType::MAP_SECURE_BUFFER:
+    case SnapMetadataType::LINEAR_FORMAT:
+    case SnapMetadataType::SINGLE_BUFFER_MODE:
+    case SnapMetadataType::FD:
+    case SnapMetadataType::ALIGNED_WIDTH_IN_PIXELS:
+    case SnapMetadataType::ALIGNED_HEIGHT_IN_PIXELS:
+    case SnapMetadataType::BUFFER_TYPE:
+    case SnapMetadataType::CUSTOM_DIMENSIONS_STRIDE:
+    case SnapMetadataType::CUSTOM_DIMENSIONS_HEIGHT:
+    case SnapMetadataType::RGB_DATA_ADDRESS: {
+      hidl_vec<uint8_t> encoded;
+      auto error = buf_mgr_->GetMetadata(const_cast<private_handle_t *>(hnd), metadataType,
+                                         &encoded);
+      if (static_cast<int32_t>(error) != 0) {
+        return -static_cast<int32_t>(error);
+      }
+      // gralloc4 layout: int64 name length, name, int64 type value, payload
+      size_t offset = 0;
+      int64_t name_size = 0;
+      if (encoded.size() < sizeof(name_size)) {
+        return -AIMAPPER_ERROR_BAD_VALUE;
+      }
+      memcpy(&name_size, encoded.data(), sizeof(name_size));
+      offset = sizeof(name_size) + static_cast<size_t>(name_size) + sizeof(int64_t);
+      if (name_size < 0 || offset > encoded.size()) {
+        return -AIMAPPER_ERROR_BAD_VALUE;
+      }
+      return put(encoded.data() + offset, encoded.size() - offset);
+    }
+    default:
+      return -AIMAPPER_ERROR_UNSUPPORTED;
+  }
 }
 
 int32_t QtiMapper5Legacy::getStandardMetadata(buffer_handle_t _Nonnull bufferHandle,

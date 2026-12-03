@@ -271,6 +271,9 @@ class QtiMapper5Legacy final : public ::vendor::mapper::IMapperV5Impl {
   Error SetMetadataPrivate(buffer_handle_t _Nonnull bufferHandle, int64_t metadataType,
                            const void *_Nonnull metadata, size_t metadataSize, bool isStandard);
 
+  int32_t GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHandle, int64_t metadataType,
+                               void *_Nonnull outData, size_t outDataSize);
+
   BufferManager *_Nullable buf_mgr_ = nullptr;
 
   std::unordered_map<uint64_t, size_t> type_to_size_{
