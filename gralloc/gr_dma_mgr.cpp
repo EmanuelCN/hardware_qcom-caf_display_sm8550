@@ -336,8 +336,9 @@ void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, int format,
   }
 
   if (usage & GRALLOC_USAGE_PRIVATE_TRUSTED_VM) {
-    // Allocate buffer from system heap and align the size to 2MB for all trusted UI use cases
-    heap_name = "qcom,system";
+    // Kalama: allocate trusted UI buffers from the display heap, as the Kalama gralloc does,
+    // and align the size to 2MB
+    heap_name = "qcom,display";
     *alloc_size = ALIGN(*alloc_size, SIZE_2MB);
   }
 
