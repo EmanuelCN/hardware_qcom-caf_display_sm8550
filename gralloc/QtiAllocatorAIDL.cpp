@@ -375,6 +375,9 @@ ndk::ScopedAStatus QtiAllocatorAIDL::AllocateBuffer(gralloc::BufferDescriptor de
       buffer_handle_t buffer;
       err = buf_mgr_->AllocateBuffer(desc, &buffer);
       if (err != Error::NONE) {
+        for (auto allocated : buffers) {
+          buf_mgr_->ReleaseBuffer(QTI_HANDLE_CONST(allocated));
+        }
         return ToBinderStatus(err);
       }
       buffers.emplace_back(buffer);
