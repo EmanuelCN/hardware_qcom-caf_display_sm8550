@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
  *
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are
@@ -33,6 +33,9 @@
 #define __GR_DMA_MGR_H__
 
 #include <BufferAllocator/BufferAllocator.h>
+#ifdef TARGET_USES_SMMU_PROXY
+#include <linux/qti-smmu-proxy.h>
+#endif
 #include <vmmem.h>
 #include <string>
 #include <vector>
@@ -63,7 +66,7 @@ class DmaManager : public AllocInterface {
   virtual int CleanBuffer(void *base, unsigned int size, unsigned int offset, int handle, int op,
                           int fd);
   virtual int SecureMemPerms(AllocData *data);
-  virtual void GetHeapInfo(uint64_t usage, bool sensor_flag, std::string *heap_name,
+  virtual void GetHeapInfo(uint64_t usage, bool sensor_flag, int format, std::string *heap_name,
                            std::vector<std::string> *vm_names, unsigned int *alloc_type,
                            unsigned int *flags, unsigned int *alloc_size);
   virtual int SetBufferPermission(int fd, BufferPermission *buf_perm, int64_t *mem_hdl);
@@ -74,6 +77,8 @@ class DmaManager : public AllocInterface {
   DmaManager() {}
   int UnmapBuffer(void *base, unsigned int size, unsigned int offset);
   void GetVMPermission(BufferPermission perm, std::bitset<kVmPermissionMax> *vm_perm);
+  void GetCSFVersion();
+  bool CSFEnabled();  // Check if CSF version is 2.5 or up
   void InitMemUtils();
   void DeinitMemUtils();
   void Deinit();
@@ -82,10 +87,17 @@ class DmaManager : public AllocInterface {
   BufferAllocator buffer_allocator_;
   static DmaManager *dma_manager_;
   bool enable_logs_;
+  std::string smmu_proxy_node_ = "/dev/qti-smmu-proxy";
+#ifdef TARGET_USES_SMMU_PROXY
+  struct csf_version csf_version_;
+#endif
+  bool csf_initialized_ = false;
   MemBuf *mem_buf_ = nullptr;
   void *mem_utils_lib_ = {};
   CreateMemBufInterface CreateMemBuf_ = nullptr;
   DestroyMemBufInterface DestroyMemBuf_ = nullptr;
+  bool movable_heap_system_available_ = false;
+  bool movable_heap_ubwcp_available_ = false;
 };
 
 }  // namespace gralloc

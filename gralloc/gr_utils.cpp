@@ -27,12 +27,15 @@
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  * Changes from Qualcomm Innovation Center are provided under the following license:
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
 
+#ifndef QMAA
 #include <display/media/mmm_color_fmt.h>
 #include <display/drm/sde_drm.h>
+#endif
+
 #include <drm/drm_fourcc.h>
 
 #include <sys/mman.h>
@@ -46,6 +49,7 @@
 #include "gr_utils.h"
 #include "QtiGralloc.h"
 #include "color_extensions.h"
+#include "gr_snap_helper.h"
 
 #ifndef GRALLOC_USAGE_PRIVATE_VIDEO_HW
 #define GRALLOC_USAGE_PRIVATE_VIDEO_HW 1ULL << 52
@@ -61,6 +65,7 @@
     (BufferUsage::COMPOSER_CLIENT_TARGET | BufferUsage::COMPOSER_OVERLAY |                        \
      BufferUsage::COMPOSER_CURSOR | BufferUsage::VIDEO_ENCODER | BufferUsage::CAMERA_OUTPUT |     \
      BufferUsage::CAMERA_INPUT | BufferUsage::VIDEO_DECODER | GRALLOC_USAGE_PRIVATE_CDSP |        \
+     BufferUsage::CPU_READ_MASK | BufferUsage::CPU_WRITE_MASK |                                   \
      GRALLOC_USAGE_PRIVATE_SECURE_DISPLAY | GRALLOC_USAGE_PRIVATE_VIDEO_HW)
 
 #define DEBUG 0
@@ -76,10 +81,12 @@ namespace gralloc {
 static inline unsigned int MMM_COLOR_FMT_RGB_STRIDE_IN_PIXELS(unsigned int color_fmt,
                                                               unsigned int width) {
   unsigned int stride = 0, bpp = 4;
+#ifndef QMAA
   if (!(color_fmt & (MMM_COLOR_FMT_RGBA8888 | MMM_COLOR_FMT_RGBA8888_UBWC)) || !width) {
     return stride;
   }
   stride = MMM_COLOR_FMT_RGB_STRIDE(color_fmt, width);
+#endif
   return (stride / bpp);
 }
 
@@ -90,6 +97,7 @@ bool IsYuvFormat(int format) {
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
     case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:  // Same as YCbCr_420_SP_VENUS
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case static_cast<int>(PixelFormat::YCRCB_420_SP):
     case HAL_PIXEL_FORMAT_YCrCb_422_SP:
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_ADRENO:
@@ -414,6 +422,25 @@ int GetBpp(int format) {
   }
 }
 
+// Returns the linear buffer size meant to be mapped for UBWC-P usecase
+unsigned int GetLinearSizeUBWCP(const BufferInfo &info) {
+  unsigned int alignedW;
+  unsigned int alignedH;
+  BufferInfo info_modified = info;
+  unsigned int linear_size;
+
+  // Set no UBWC-P usage in order to compute linear size
+  info_modified.usage |= GRALLOC_USAGE_PRIVATE_NO_UBWC_P;
+
+  GetAlignedWidthAndHeight(info_modified, &alignedW, &alignedH);
+  ALOGD_IF(DEBUG, "format: 0x%x alignedW: %d alignedH: %d", info.format, alignedW, alignedH);
+
+  linear_size = GetSize(info_modified, alignedW, alignedH);
+
+  ALOGD_IF(DEBUG, "Linear size: (Fixed) %d ", linear_size);
+  return linear_size;
+}
+
 // Returns the final buffer size meant to be allocated with ion
 unsigned int GetSize(const BufferInfo &info, unsigned int alignedw, unsigned int alignedh) {
   unsigned int size = 0;
@@ -492,9 +519,11 @@ unsigned int GetSize(const BufferInfo &info, unsigned int alignedw, unsigned int
         break;
       case HAL_PIXEL_FORMAT_YCbCr_420_P010:
       case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
+#ifndef QMAA
         mmm_color_format =
             (usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_P010_512 : MMM_COLOR_FMT_P010;
         size = MMM_COLOR_FMT_BUFFER_SIZE(mmm_color_format, width, height);
+#endif
         break;
       case static_cast<int>(PixelFormat::YCBCR_422_SP):
       case HAL_PIXEL_FORMAT_YCrCb_422_SP:
@@ -509,13 +538,17 @@ unsigned int GetSize(const BufferInfo &info, unsigned int alignedw, unsigned int
         break;
       case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
       case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
+#ifndef QMAA
         mmm_color_format =
             (usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_NV12_512 : MMM_COLOR_FMT_NV12;
         size = MMM_COLOR_FMT_BUFFER_SIZE(mmm_color_format, width, height);
+#endif
         break;
       case HAL_PIXEL_FORMAT_YCrCb_420_SP_VENUS:
       case HAL_PIXEL_FORMAT_NV21_ENCODEABLE:
+#ifndef QMAA
         size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV21, width, height);
+#endif
         break;
       case static_cast<int>(PixelFormat::BLOB):
         if (height != 1) {
@@ -525,11 +558,18 @@ unsigned int GetSize(const BufferInfo &info, unsigned int alignedw, unsigned int
         size = (unsigned int)width;
         break;
       case HAL_PIXEL_FORMAT_NV12_HEIF:
+#ifndef QMAA
         size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV12_512, width, height);
+#endif
         break;
       case HAL_PIXEL_FORMAT_NV21_ZSL:
         size = ALIGN((alignedw * alignedh) + (alignedw * alignedh) / 2, SIZE_4K);
         break;
+      case static_cast<int>(aidl::android::hardware::graphics::common::PixelFormat::RGBA_10101010):
+      case static_cast<int>(aidl::android::hardware::graphics::common::PixelFormat::RG_1616_UINT):
+      case static_cast<int>(aidl::android::hardware::graphics::common::PixelFormat::R_16_UINT):
+        ALOGW("%s: Pixel format: 0x%x is not supported by gralloc", __FUNCTION__, format);
+        return 0;
       default:
         ALOGE("%s: Unrecognized pixel format: 0x%x", __FUNCTION__, format);
         return 0;
@@ -571,6 +611,7 @@ int GetBufferSizeAndDimensions(const BufferInfo &info, unsigned int *size, unsig
 
 void GetYuvUbwcSPPlaneInfo(uint32_t width, uint32_t height, int color_format,
                            PlaneLayoutInfo *plane_info) {
+#ifndef QMAA
   // UBWC buffer has these 4 planes in the following sequence:
   // Y_Plane, UV_Plane, Y_Meta_Plane, UV_Meta_Plane
   unsigned int y_meta_stride = 0, y_meta_height = 0, y_meta_size = 0;
@@ -628,12 +669,13 @@ void GetYuvUbwcSPPlaneInfo(uint32_t width, uint32_t height, int color_format,
   plane_info[3].stride_bytes = static_cast<int32_t>(c_meta_stride);
   plane_info[3].scanlines = static_cast<int32_t>(c_meta_height);
   plane_info[3].size = static_cast<uint32_t>(c_meta_size);
+#endif
 }
 
 // This API gets information about 8 planes (Y_Plane, UV_Plane, Y_Meta_Plane, UV_Meta_Plane,
 // Y_Plane, UV_Plane, Y_Meta_Plane, UV_Meta_Plane) and it stores the
 // information in PlaneLayoutInfo array.
-void GetYuvUbwcInterlacedSPPlaneInfo(uint32_t width, uint32_t height,
+void GetYuvUbwcInterlacedSPPlaneInfo(uint32_t width, uint32_t height, int32_t format,
                                      PlaneLayoutInfo plane_info[8]) {
   // UBWC interlaced has top-bottom field layout with each field as
   // 8-plane (including meta plane also) NV12_UBWC with width = image_width
@@ -642,9 +684,20 @@ void GetYuvUbwcInterlacedSPPlaneInfo(uint32_t width, uint32_t height,
   // Plane info to be filled for each field separately.
   height = (height + 1) >> 1;
 
+#ifndef QMAA
+#ifndef TARGET_INCLUDES_NEO
+  if (format == HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC) {
+    GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV124R_UBWC, &plane_info[0]);
+    GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV124R_UBWC, &plane_info[4]);
+  } else {
+    GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, &plane_info[0]);
+    GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, &plane_info[4]);
+  }
+#else
   GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, &plane_info[0]);
-
   GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, &plane_info[4]);
+#endif
+#endif
 }
 
 // This API gets information about 2 planes (Y_Plane & UV_Plane).
@@ -680,13 +733,19 @@ void GetYuvSPPlaneInfo(const BufferInfo &info, int format, uint32_t width, uint3
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
     case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
+#ifndef QMAA
       mmm_color_format =
           (info.usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_NV12_512 : MMM_COLOR_FMT_NV12;
       c_height = MMM_COLOR_FMT_UV_SCANLINES(mmm_color_format, height);
+      y_height = MMM_COLOR_FMT_Y_SCANLINES(mmm_color_format, height);
+#endif
+      y_size = y_stride * y_height;
       c_size = c_stride * c_height;
       break;
     case HAL_PIXEL_FORMAT_NV12_HEIF:
+#ifndef QMAA
       c_height = MMM_COLOR_FMT_UV_SCANLINES(MMM_COLOR_FMT_NV12_512, height);
+#endif
       c_size = c_stride * c_height;
       break;
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_ADRENO:
@@ -694,7 +753,9 @@ void GetYuvSPPlaneInfo(const BufferInfo &info, int format, uint32_t width, uint3
       c_size = ALIGN(2 * ALIGN(unaligned_width / 2, 32) * ALIGN(unaligned_height / 2, 32), 4096);
       break;
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_VENUS:
+#ifndef QMAA
       c_height = MMM_COLOR_FMT_UV_SCANLINES(MMM_COLOR_FMT_NV21, height);
+#endif
       c_size = c_stride * c_height;
       break;
     case HAL_PIXEL_FORMAT_NV21_ZSL:
@@ -809,6 +870,7 @@ int GetRawPlaneInfo(int32_t format, int32_t width, int32_t height, PlaneLayoutIn
 bool IsUBwcFormat(int format) {
   switch (format) {
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
       return true;
@@ -866,6 +928,7 @@ bool IsUBwcPISupported(int format, uint64_t usage) {
   // As of now only two formats
   switch (format) {
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_2_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_4_BATCH:
@@ -885,6 +948,9 @@ bool IsUBwcPISupported(int format, uint64_t usage) {
 }
 
 bool IsUBwcEnabled(int format, uint64_t usage) {
+  if (IsUBwcPEnabled(format, usage))
+    return true;
+
   // Allow UBWC, if client is using an explicitly defined UBWC pixel format.
   if (IsUBwcFormat(format)) {
     return true;
@@ -917,6 +983,60 @@ bool IsUBwcEnabled(int format, uint64_t usage) {
   return false;
 }
 
+bool IsUBwcPEnabled(int format, uint64_t usage) {
+  bool ubwcp_enabled = false;
+  // bail out if CPU access bits are not set
+  if (!CpuCanAccess(usage)) {
+    return ubwcp_enabled;
+  }
+  ubwcp_enabled = true;
+  if (!isTargetSupportUBwcP()) {
+    ALOGD_IF(DEBUG, "UBWCP is not supported on this target \n");
+    ubwcp_enabled = false;
+  } else if (!(usage & BufferUsage::CAMERA_OUTPUT)) {
+    ALOGD_IF(DEBUG, "UBWCP is not supported for non-camera producer \n");
+    ubwcp_enabled = false;
+  } else if (usage & GRALLOC_USAGE_PRIVATE_NO_UBWC_P) {
+    ALOGD_IF(DEBUG, "UBWCP is not supported as client specifially requested not to use UBWCP\n");
+    ubwcp_enabled = false;
+  } else if (!IsUBwcPFormat(format)) {
+    ALOGD_IF(DEBUG, "UBWCP is not supported for this format: 0x%x \n", format);
+    ubwcp_enabled = false;
+  }
+  ALOGD_IF(DEBUG, "ubwcp_enabled: %d for this format: 0x%x usage:0x%lx \n", ubwcp_enabled, format,
+           usage);
+  return ubwcp_enabled;
+}
+
+bool IsUBwcPFormat(int format) {
+  // TODO(user): Need to add two more formats support: NV12 4R and P016
+  switch (format) {
+    case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
+    case HAL_PIXEL_FORMAT_RGBA_8888:
+    case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_P010:
+      ALOGD_IF(DEBUG, "%s: pixel format: 0x%x is UBWCP supported", __FUNCTION__, format);
+      return true;
+  }
+  return false;
+}
+
+void GetYuvUBwcPWidthAndHeight(int width, int height, int format, unsigned int *aligned_w,
+                               unsigned int *aligned_h) {
+  //TODO[User]: need to query ubwcp library to get stride alignment for a given ubwcp format.
+  unsigned int ubwcp_stride_alignment = 64;
+  switch (format) {
+    case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
+    case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_P010:
+      *aligned_w = ALIGN(*aligned_w, ubwcp_stride_alignment);
+      break;
+    default:
+      ALOGD_IF(DEBUG, "%s: Unsupported pixel format: 0x%x", __FUNCTION__, format);
+      break;
+  }
+}
+
 void GetYuvUBwcWidthAndHeight(int width, int height, int format, unsigned int *aligned_w,
                               unsigned int *aligned_h) {
   switch (format) {
@@ -927,18 +1047,32 @@ void GetYuvUBwcWidthAndHeight(int width, int height, int format, unsigned int *a
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_2_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_4_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_8_BATCH:
+#ifndef QMAA
       *aligned_w = MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV12_UBWC, width);
       *aligned_h = MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV12_UBWC, height);
+#endif
+      break;
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
+#ifndef QMAA
+#ifndef TARGET_INCLUDES_NEO
+      *aligned_w = MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV124R_UBWC, width);
+      *aligned_h = MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV124R_UBWC, height);
+#endif
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+#ifndef QMAA
       // The macro returns the stride which is 4/3 times the width, hence * 3/4
       *aligned_w = (MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV12_BPP10_UBWC, width) * 3) / 4;
       *aligned_h = MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV12_BPP10_UBWC, height);
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
+#ifndef QMAA
       // The macro returns the stride which is 2 times the width, hence / 2
       *aligned_w = (MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_P010_UBWC, width) / 2);
       *aligned_h = MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_P010_UBWC, height);
+#endif
       break;
     default:
       ALOGE("%s: Unsupported pixel format: 0x%x", __FUNCTION__, format);
@@ -989,7 +1123,6 @@ unsigned int GetRgbUBwcMetaBufferSize(int width, int height, uint32_t bpp) {
 
   // Align meta buffer size to 4K
   size = (unsigned int)ALIGN((meta_width * meta_height), 4096);
-
   return size;
 }
 
@@ -1011,20 +1144,35 @@ unsigned int GetUBwcSize(int width, int height, int format, unsigned int aligned
     case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+#ifndef QMAA
       size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV12_UBWC, width, height);
+#endif
+      break;
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
+#ifndef QMAA
+#ifndef TARGET_INCLUDES_NEO
+      size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV124R_UBWC, width, height);
+#endif
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+#ifndef QMAA
       size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV12_BPP10_UBWC, width, height);
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
+#ifndef QMAA
       size = MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_P010_UBWC, width, height);
+#endif
       break;
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_2_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_4_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_8_BATCH:
+#ifndef QMAA
       size =
           GetBatchSize(format) * MMM_COLOR_FMT_BUFFER_SIZE(MMM_COLOR_FMT_NV12_UBWC, width, height);
+#endif
       break;
     default:
       ALOGE("%s: Unsupported pixel format: 0x%x", __FUNCTION__, format);
@@ -1233,13 +1381,14 @@ int GetAlignedWidthAndHeight(const BufferInfo &info, unsigned int *alignedw,
     if (((usage & BufferUsage::VIDEO_ENCODER) || (usage & BufferUsage::VIDEO_DECODER) ||
         (usage & BufferUsage::COMPOSER_OVERLAY)) &&
         (format == static_cast<int>(PixelFormat::RGBA_8888))) {
+#ifndef QMAA
       int mmm_format = MMM_COLOR_FMT_RGBA8888;
       if (ubwc_enabled) {
         mmm_format = MMM_COLOR_FMT_RGBA8888_UBWC;
       }
       aligned_w = MMM_COLOR_FMT_RGB_STRIDE_IN_PIXELS(mmm_format, *alignedw);
       aligned_h = MMM_COLOR_FMT_RGB_SCANLINES(mmm_format, *alignedh);
-
+#endif
       *alignedw = aligned_w;
       *alignedh = aligned_h;
     }
@@ -1266,6 +1415,9 @@ int GetAlignedWidthAndHeight(const BufferInfo &info, unsigned int *alignedw,
 
   if (ubwc_enabled) {
     GetYuvUBwcWidthAndHeight(width, height, format, alignedw, alignedh);
+    if (IsUBwcPEnabled(format, usage)) {
+      GetYuvUBwcPWidthAndHeight(width, height, format, alignedw, alignedh);
+    }
     return 0;
   }
 
@@ -1294,8 +1446,10 @@ int GetAlignedWidthAndHeight(const BufferInfo &info, unsigned int *alignedw,
       * Change made to unblock the software EIS feature from camera
       * Currently using same alignment as camera doing
       */
+#ifndef QMAA
       aligned_w = INT(MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV21, width));
       aligned_h = INT(MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV21, height));
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_SP:
       if (usage & ONLY_GPU_USAGE_MASK) {
@@ -1350,27 +1504,35 @@ int GetAlignedWidthAndHeight(const BufferInfo &info, unsigned int *alignedw,
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_P010:
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
+#ifndef QMAA
       mmm_color_format =
           (usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_P010_512 : MMM_COLOR_FMT_P010;
       aligned_w = INT(MMM_COLOR_FMT_Y_STRIDE(mmm_color_format, width) / 2);
       aligned_h = INT(MMM_COLOR_FMT_Y_SCANLINES(mmm_color_format, height));
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
     case HAL_PIXEL_FORMAT_NV12_ENCODEABLE:
+#ifndef QMAA
       mmm_color_format =
           (usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_NV12_512 : MMM_COLOR_FMT_NV12;
       aligned_w = INT(MMM_COLOR_FMT_Y_STRIDE(mmm_color_format, width));
       aligned_h = INT(MMM_COLOR_FMT_Y_SCANLINES(mmm_color_format, height));
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_VENUS:
+#ifndef QMAA
       aligned_w = INT(MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV21, width));
       aligned_h = INT(MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV21, height));
+#endif
       break;
     case static_cast<int>(PixelFormat::BLOB):
       break;
     case HAL_PIXEL_FORMAT_NV12_HEIF:
+#ifndef QMAA
       aligned_w = INT(MMM_COLOR_FMT_Y_STRIDE(MMM_COLOR_FMT_NV12_512, width));
       aligned_h = INT(MMM_COLOR_FMT_Y_SCANLINES(MMM_COLOR_FMT_NV12_512, height));
+#endif
       break;
     case HAL_PIXEL_FORMAT_NV21_ZSL:
       aligned_w = ALIGN(width, 64);
@@ -1394,9 +1556,6 @@ int GetGpuResourceSizeAndDimensions(const BufferInfo &info, unsigned int *size,
   }
 
   AdrenoMemInfo *adreno_mem_info = AdrenoMemInfo::GetInstance();
-  if (!adreno_mem_info) {
-    return -ENOTSUP;
-  }
   graphics_metadata->size = adreno_mem_info->AdrenoGetMetadataBlobSize();
   uint64_t adreno_usage = info.usage;
   // If gralloc disables UBWC based on any of the checks,
@@ -1517,7 +1676,7 @@ uint64_t GetHandleFlags(int format, uint64_t usage) {
     priv_flags |= qtigralloc::PRIV_FLAGS_NON_CPU_WRITER;
   }
 
-  if (!UseUncached(format, usage)) {
+  if (!UseUncached(format, usage) || IsUBwcPEnabled(format, usage)) {
     priv_flags |= qtigralloc::PRIV_FLAGS_CACHED;
   }
 
@@ -1535,10 +1694,15 @@ int GetImplDefinedFormat(uint64_t usage, int format) {
   // the usage bits, gralloc assigns a format.
   if (format == static_cast<int>(PixelFormat::IMPLEMENTATION_DEFINED) ||
       format == static_cast<int>(PixelFormat::YCBCR_420_888)) {
-    if ((usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC || usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC_PI) &&
+    if ((usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC || usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC_PI ||
+         usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC_4R) &&
         format != static_cast<int>(PixelFormat::YCBCR_420_888) &&
         !(usage & GRALLOC_USAGE_PRIVATE_10BIT)) {
-      gr_format = HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC;
+      if (usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC_4R) {
+        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC;
+      } else {
+        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC;
+      }
     } else if (usage & BufferUsage::VIDEO_ENCODER) {
       if (usage & GRALLOC_USAGE_PRIVATE_VIDEO_NV21_ENCODER) {
         gr_format = HAL_PIXEL_FORMAT_NV21_ENCODEABLE;  // NV21
@@ -1548,6 +1712,12 @@ int GetImplDefinedFormat(uint64_t usage, int format) {
         gr_format = HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS;
       } else {
         gr_format = HAL_PIXEL_FORMAT_NV12_ENCODEABLE;  // NV12
+      }
+    } else if (usage & GRALLOC_USAGE_PRIVATE_10BIT && format != HAL_PIXEL_FORMAT_YCbCr_420_888) {
+      if (usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC) {
+        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC;
+      } else {
+        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_P010;
       }
     } else if (usage & BufferUsage::CAMERA_INPUT) {
       if (usage & BufferUsage::CAMERA_OUTPUT) {
@@ -1565,12 +1735,6 @@ int GetImplDefinedFormat(uint64_t usage, int format) {
         }
       } else {
         gr_format = HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS;  // NV12 preview
-      }
-    } else if (usage & GRALLOC_USAGE_PRIVATE_10BIT && format != HAL_PIXEL_FORMAT_YCbCr_420_888) {
-      if (usage & GRALLOC_USAGE_PRIVATE_ALLOC_UBWC) {
-        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC;
-      } else {
-        gr_format = HAL_PIXEL_FORMAT_YCbCr_420_P010;
       }
     } else if (usage & BufferUsage::COMPOSER_OVERLAY) {
       // XXX: If we still haven't set a format, default to RGBA8888
@@ -1690,6 +1854,7 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
       break;
 
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_2_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_4_BATCH:
@@ -1697,7 +1862,7 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
       GetYuvSubSamplingFactor(format, &h_subsampling, &v_subsampling);
       if (interlaced & LAYOUT_INTERLACED_FLAG) {
         *plane_count = 8;
-        GetYuvUbwcInterlacedSPPlaneInfo(width, height, plane_info);
+        GetYuvUbwcInterlacedSPPlaneInfo(width, height, format, plane_info);
         plane_info[0].step = plane_info[4].step = 1;
         plane_info[1].step = plane_info[5].step = 2;
         plane_info[0].h_subsampling = plane_info[4].h_subsampling = 0;
@@ -1712,7 +1877,17 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
         plane_info[6].step = plane_info[7].step = 0;
       } else {
         *plane_count = 4;
+#ifndef QMAA
+#ifndef TARGET_INCLUDES_NEO
+        if (format == HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC) {
+          GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV124R_UBWC, plane_info);
+        } else {
+          GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, plane_info);
+        }
+#else
         GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_UBWC, plane_info);
+#endif
+#endif
         plane_info[0].h_subsampling = 0;
         plane_info[0].v_subsampling = 0;
         plane_info[0].step = 1;
@@ -1727,7 +1902,9 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
 
     case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
       *plane_count = 4;
+#ifndef QMAA
       GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_NV12_BPP10_UBWC, plane_info);
+#endif
       GetYuvSubSamplingFactor(format, &h_subsampling, &v_subsampling);
       plane_info[0].h_subsampling = 0;
       plane_info[0].v_subsampling = 0;
@@ -1742,7 +1919,9 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
 
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
       *plane_count = 4;
+#ifndef QMAA
       GetYuvUbwcSPPlaneInfo(width, height, MMM_COLOR_FMT_P010_UBWC, plane_info);
+#endif
       GetYuvSubSamplingFactor(format, &h_subsampling, &v_subsampling);
       plane_info[0].h_subsampling = 0;
       plane_info[0].v_subsampling = 0;
@@ -1758,12 +1937,19 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
     case HAL_PIXEL_FORMAT_YCbCr_420_P010:
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
       *plane_count = 2;
+#ifndef QMAA
       mmm_color_format =
           (info.usage & GRALLOC_USAGE_PRIVATE_HEIF) ? MMM_COLOR_FMT_P010_512 : MMM_COLOR_FMT_P010;
       y_stride = MMM_COLOR_FMT_Y_STRIDE(mmm_color_format, width);
       c_stride = MMM_COLOR_FMT_UV_STRIDE(mmm_color_format, width);
       y_height = MMM_COLOR_FMT_Y_SCANLINES(mmm_color_format, height);
       c_height = MMM_COLOR_FMT_UV_SCANLINES(mmm_color_format, INT(height));
+#else
+      y_stride = width;
+      y_height = height;
+      c_stride = width;
+      c_height = height;
+#endif
       y_size = y_stride * y_height;
       yOffset = 0;
       cOffset = y_size;
@@ -1912,6 +2098,7 @@ void GetYuvSubSamplingFactor(int32_t format, int *h_subsampling, int *v_subsampl
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS:
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_ADRENO:
     case HAL_PIXEL_FORMAT_YCrCb_420_SP_VENUS:
     case static_cast<int32_t>(PixelFormat::YCRCB_420_SP):
@@ -2088,16 +2275,19 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
       *drm_format = DRM_FORMAT_NV12;
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+    case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_2_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_4_BATCH:
     case HAL_PIXEL_FORMAT_NV12_UBWC_FLEX_8_BATCH:
       *drm_format = DRM_FORMAT_NV12;
+#ifndef QMAA
       if (compressed) {
         *drm_format_modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED;
       } else {
         *drm_format_modifier = DRM_FORMAT_MOD_QCOM_TILE;
       }
+#endif
       break;
     case static_cast<uint32_t>(PixelFormat::YCRCB_420_SP):
       *drm_format = DRM_FORMAT_NV21;
@@ -2108,18 +2298,23 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
     case HAL_PIXEL_FORMAT_YCbCr_420_P010:
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
       *drm_format = DRM_FORMAT_NV12;
+#ifndef QMAA
       *drm_format_modifier = DRM_FORMAT_MOD_QCOM_DX;
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
       *drm_format = DRM_FORMAT_NV12;
+#ifndef QMAA
       if (compressed) {
         *drm_format_modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED | DRM_FORMAT_MOD_QCOM_DX;
       } else {
         *drm_format_modifier = DRM_FORMAT_MOD_QCOM_TILE | DRM_FORMAT_MOD_QCOM_DX;
       }
+#endif
       break;
     case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
       *drm_format = DRM_FORMAT_NV12;
+#ifndef QMAA
       if (compressed) {
         *drm_format_modifier =
             DRM_FORMAT_MOD_QCOM_COMPRESSED | DRM_FORMAT_MOD_QCOM_DX | DRM_FORMAT_MOD_QCOM_TIGHT;
@@ -2127,6 +2322,7 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
         *drm_format_modifier =
             DRM_FORMAT_MOD_QCOM_TILE | DRM_FORMAT_MOD_QCOM_DX | DRM_FORMAT_MOD_QCOM_TIGHT;
       }
+#endif
       break;
     case static_cast<uint32_t>(PixelFormat::YCBCR_422_SP):
       *drm_format = DRM_FORMAT_NV16;
@@ -2141,6 +2337,10 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
       break;
     case static_cast<uint32_t>(PixelFormat::RGBA_FP16):
       *drm_format = DRM_FORMAT_ABGR16161616F;
+      break;
+    case HAL_PIXEL_FORMAT_R_8:
+    case static_cast<uint32_t>(aidl::android::hardware::graphics::common::PixelFormat::R_8):
+      *drm_format = DRM_FORMAT_R8;
       break;
     default:
       ALOGE("%s: Unsupported format %d", __FUNCTION__, format);
@@ -2199,7 +2399,7 @@ void UnmapAndReset(private_handle_t *handle) {
 
 int ValidateAndMap(private_handle_t *handle) {
   if (private_handle_t::validate(handle)) {
-    ALOGE("%s: Private handle is invalid - handle:%p", __func__, handle);
+    ALOGW("%s: Private handle is invalid - handle:%p", __func__, handle);
     return -1;
   }
   if (handle->fd_metadata < 0) {
@@ -2297,6 +2497,7 @@ bool getGralloc4Array(MetaData_t *metadata, int64_t paramType) {
       return metadata->isStandardMetadataSet[GET_STANDARD_METADATA_STATUS_INDEX(
           ::android::gralloc4::MetadataType_BlendMode.value)];
     case QTI_VT_TIMESTAMP:
+    case QTI_COLOR_METADATA:
     case QTI_PP_PARAM_INTERLACED:
     case QTI_VIDEO_PERF_MODE:
     case QTI_GRAPHICS_METADATA:
@@ -2313,17 +2514,10 @@ bool getGralloc4Array(MetaData_t *metadata, int64_t paramType) {
     case QTI_VIDEO_TS_INFO:
     case QTI_S3D_FORMAT:
     case QTI_BUFFER_PERMISSION:
+#ifdef QTI_BUFFER_DEQUEUE_DURATION
+    case QTI_BUFFER_DEQUEUE_DURATION:
+#endif
       return metadata->isVendorMetadataSet[GET_VENDOR_METADATA_STATUS_INDEX(paramType)];
-    case QTI_COLOR_METADATA:
-      return metadata->isVendorMetadataSet[GET_VENDOR_METADATA_STATUS_INDEX(QTI_COLOR_METADATA)] ||
-             metadata->isStandardMetadataSet[
-             GET_STANDARD_METADATA_STATUS_INDEX((int64_t)StandardMetadataType::DATASPACE)] ||
-             metadata->isStandardMetadataSet[
-             GET_STANDARD_METADATA_STATUS_INDEX((int64_t)StandardMetadataType::SMPTE2086)] ||
-             metadata->isStandardMetadataSet[
-             GET_STANDARD_METADATA_STATUS_INDEX((int64_t)StandardMetadataType::CTA861_3)] ||
-             metadata->isStandardMetadataSet[
-             GET_STANDARD_METADATA_STATUS_INDEX((int64_t)StandardMetadataType::SMPTE2094_40)];
     case QTI_COLORSPACE:
       // QTI_COLORSPACE is derived from QTI_COLOR_METADATA
       return metadata->isVendorMetadataSet[GET_VENDOR_METADATA_STATUS_INDEX(QTI_COLOR_METADATA)];
@@ -2339,6 +2533,7 @@ bool getGralloc4Array(MetaData_t *metadata, int64_t paramType) {
     case (int64_t)StandardMetadataType::PIXEL_FORMAT_MODIFIER:
     case (int64_t)StandardMetadataType::PROTECTED_CONTENT:
     case (int64_t)StandardMetadataType::ALLOCATION_SIZE:
+    case (int64_t)StandardMetadataType::STRIDE:
     case QTI_FD:
     case QTI_PRIVATE_FLAGS:
     case QTI_ALIGNED_WIDTH_IN_PIXELS:
@@ -2352,12 +2547,15 @@ bool getGralloc4Array(MetaData_t *metadata, int64_t paramType) {
     case QTI_BUFFER_TYPE:
     case (int64_t)StandardMetadataType::DATASPACE:
     case (int64_t)StandardMetadataType::PLANE_LAYOUTS:
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+#endif
 #ifdef QTI_MEM_HANDLE
     case QTI_MEM_HANDLE:
 #endif
       return true;
     default:
-      ALOGE("paramType %d not supported", paramType);
+      ALOGE("paramType %ld not supported", paramType);
       return false;
   }
 }
@@ -2367,7 +2565,15 @@ Error GetMetaDataByReference(void *buffer, int64_t type, void **out) {
 }
 
 Error GetMetaDataValue(void *buffer, int64_t type, void *in) {
-  return GetMetaDataInternal(buffer, type, in, nullptr);
+  GrallocSnapHelperLegacy *snap_helper = GrallocSnapHelperLegacy::GetInstance();
+  if (snap_helper->IsSnapAllocEnabled()) {
+    if (!snap_helper->GetMetadata(static_cast<native_handle_t *>(buffer), type, in, false)) {
+      return Error::NONE;
+    }
+    return Error::UNSUPPORTED;
+  } else {
+    return GetMetaDataInternal(buffer, type, in, nullptr);
+  }
 }
 
 Error ColorMetadataToDataspace(ColorMetaData color_metadata, Dataspace *dataspace) {
@@ -2671,6 +2877,7 @@ static Error getComponentSizeAndOffset(int32_t format, PlaneLayoutComponent &com
     case static_cast<int32_t>(HAL_PIXEL_FORMAT_YCbCr_422_SP):
     case static_cast<int32_t>(HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS):
     case static_cast<int32_t>(HAL_PIXEL_FORMAT_NV12_ENCODEABLE):
+    case static_cast<int32_t>(HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC):
       comp.sizeInBits = 8;
       if (comp.type.value == android::gralloc4::PlaneLayoutComponentType_Y.value ||
           comp.type.value == android::gralloc4::PlaneLayoutComponentType_CB.value) {
@@ -2730,6 +2937,19 @@ static Error getComponentSizeAndOffset(int32_t format, PlaneLayoutComponent &com
         comp.sizeInBits = 10;
       } else if (comp.type.value == android::gralloc4::PlaneLayoutComponentType_CR.value) {
         comp.offsetInBits = 22;
+        comp.sizeInBits = 10;
+      } else {
+        return Error::BAD_VALUE;
+      }
+      break;
+
+    case static_cast<int32_t>(HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC):
+      if (comp.type.value == android::gralloc4::PlaneLayoutComponentType_Y.value ||
+          comp.type.value == android::gralloc4::PlaneLayoutComponentType_CB.value) {
+        comp.offsetInBits = 0;
+        comp.sizeInBits = 10;
+      } else if (comp.type.value == android::gralloc4::PlaneLayoutComponentType_CR.value) {
+        comp.offsetInBits = 10;
         comp.sizeInBits = 10;
       } else {
         return Error::BAD_VALUE;
@@ -2877,12 +3097,13 @@ Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out) {
   }
 
   private_handle_t *handle = static_cast<private_handle_t *>(buffer);
-  MetaData_t *data = reinterpret_cast<MetaData_t *>(handle->base_metadata);
 
   int err = ValidateAndMap(handle);
   if (err != 0) {
     return Error::UNSUPPORTED;
   }
+
+  MetaData_t *data = reinterpret_cast<MetaData_t *>(handle->base_metadata);
 
   if (data == nullptr) {
     return ret;
@@ -3153,6 +3374,7 @@ Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out) {
         *out = &handle->flags;
       }
       break;
+    case (int64_t)StandardMetadataType::STRIDE:
     case QTI_ALIGNED_WIDTH_IN_PIXELS:
       if (copy) {
         *(reinterpret_cast<uint32_t *>(in)) = handle->width;
@@ -3203,8 +3425,10 @@ Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out) {
                 layout[0].chromaStep);
 
           memcpy(in, layout, YCBCR_LAYOUT_ARRAY_SIZE * sizeof(qti_ycbcr));
+          break;
         } else {
           ret = Error::BAD_BUFFER;
+          break;
         }
       }
       break;
@@ -3312,8 +3536,27 @@ Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out) {
       }
       break;
 #endif
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME: {
+      if (copy) {
+        *(reinterpret_cast<std::string *>(in)) = data->heapName;
+      } else {
+        *out = &data->heapName;
+      }
+      break;
+    }
+#endif
+#ifdef QTI_BUFFER_DEQUEUE_DURATION
+    case QTI_BUFFER_DEQUEUE_DURATION:
+      if (copy) {
+        *(reinterpret_cast<int64_t *>(in)) = data->bufferDequeueDuration;
+      } else {
+        *out = &data->bufferDequeueDuration;
+      }
+      break;
+#endif
     default:
-      ALOGD_IF(DEBUG, "Unsupported metadata type %d", type);
+      ALOGD_IF(DEBUG, "Unsupported metadata type %ld", type);
       ret = Error::BAD_VALUE;
       break;
   }
@@ -3360,14 +3603,18 @@ void setGralloc4Array(MetaData_t *metadata, int64_t paramType, bool isSet) {
     case (int64_t)StandardMetadataType::PIXEL_FORMAT_MODIFIER:
     case (int64_t)StandardMetadataType::PROTECTED_CONTENT:
     case (int64_t)StandardMetadataType::ALLOCATION_SIZE:
+    case (int64_t)StandardMetadataType::STRIDE:
     case QTI_FD:
     case QTI_PRIVATE_FLAGS:
     case QTI_ALIGNED_WIDTH_IN_PIXELS:
     case QTI_ALIGNED_HEIGHT_IN_PIXELS:
     case QTI_MEM_HANDLE:
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+#endif
       break;
     default:
-      ALOGE("paramType %d not supported in Gralloc4", paramType);
+      ALOGE("paramType %ld not supported in Gralloc4", paramType);
   }
 }
 
@@ -3402,7 +3649,7 @@ Error SetMetaData(private_handle_t *handle, uint64_t paramType, void *param) {
         break;
 #endif
       default:
-        ALOGE("Unknown paramType %d", paramType);
+        ALOGE("Unknown paramType %lu", paramType);
         break;
     }
     // param unset
@@ -3530,9 +3777,21 @@ Error SetMetaData(private_handle_t *handle, uint64_t paramType, void *param) {
       data->memHandle = *(reinterpret_cast<int64_t *>(param));
       break;
     default:
-      ALOGE("Unknown paramType %d", paramType);
+      ALOGE("Unknown paramType %lu", paramType);
       break;
   }
   return Error::NONE;
+}
+bool isTargetSupportUBwcP() {
+  bool target_support_ubwcp = false;
+
+  char property[PROPERTY_VALUE_MAX];
+  property_get(HW_SUPPORTS_UBWCP, property, "0");
+  if (!(strncmp(property, "1", PROPERTY_VALUE_MAX)) ||
+      !(strncmp(property, "true", PROPERTY_VALUE_MAX))) {
+    target_support_ubwcp = true;
+  }
+
+  return target_support_ubwcp;
 }
 }  // namespace gralloc

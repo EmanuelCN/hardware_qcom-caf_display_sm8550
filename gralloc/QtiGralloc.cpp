@@ -27,7 +27,7 @@
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  * Changes from Qualcomm Innovation Center are provided under the following license:
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
 
@@ -41,6 +41,9 @@ namespace qtigralloc {
 using android::hardware::graphics::mapper::V4_0::IMapper;
 
 static sp<IMapper> getInstance() {
+  ALOGE(
+      "QtiGralloc uses the deprecated QtiMapper4, please switch to using QtiMapper5 supported "
+      "API.");
   static sp<IMapper> mapper = IMapper::getService();
   return mapper;
 }
@@ -212,6 +215,7 @@ Error decodeYUVPlaneInfoMetadata(hidl_vec<uint8_t> &in, qti_ycbcr *out) {
   if (!in.size() || !out) {
     return Error::BAD_VALUE;
   }
+  qti_ycbcr *p = reinterpret_cast<qti_ycbcr *>(in.data());
   memcpy(out, in.data(), (YCBCR_LAYOUT_ARRAY_SIZE * sizeof(qti_ycbcr)));
   return Error::NONE;
 }
@@ -229,6 +233,7 @@ Error decodeBufferPermission(hidl_vec<uint8_t> &in, BufferPermission *out) {
   if (!in.size() || !out) {
     return Error::BAD_VALUE;
   }
+  BufferPermission *p = reinterpret_cast<BufferPermission *>(in.data());
   memcpy(out, in.data(), (BUFFER_CLIENT_MAX * sizeof(BufferPermission)));
   return Error::NONE;
 }
@@ -330,6 +335,10 @@ MetadataType getMetadataType(uint32_t in) {
       return MetadataType_ColorSpace;
     case QTI_YUV_PLANE_INFO:
       return MetadataType_YuvPlaneInfo;
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+      return MetadataType_HeapName;
+#endif
 #ifdef QTI_BUFFER_PERMISSION
     case QTI_BUFFER_PERMISSION:
       return MetadataType_BufferPermission;
@@ -476,6 +485,12 @@ Error get(void *buffer, uint32_t type, void *param) {
     case QTI_YUV_PLANE_INFO:
       err = decodeYUVPlaneInfoMetadata(bytestream, reinterpret_cast<qti_ycbcr *>(param));
       break;
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+      err = static_cast<Error>(android::gralloc4::decodeString(
+          qtigralloc::MetadataType_HeapName, bytestream, reinterpret_cast<std::string *>(param)));
+      break;
+#endif
 #ifdef QTI_BUFFER_PERMISSION
     case QTI_BUFFER_PERMISSION:
       err = decodeBufferPermission(bytestream, reinterpret_cast<BufferPermission*>(param));

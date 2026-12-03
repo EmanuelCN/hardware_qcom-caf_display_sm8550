@@ -18,7 +18,7 @@
  */
 /*
  * Changes from Qualcomm Innovation Center are provided under the following license:
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * SPDX-License-Identifier: BSD-3-Clause-Clear
 */
 
@@ -43,6 +43,7 @@
 #include "gr_utils.h"
 #include "qd_utils.h"
 #include "color_extensions.h"
+#include "gr_ubwcp_utils.h"
 
 static bool enable_logs = false;
 
@@ -209,8 +210,10 @@ static Error getYUVPlaneInfo(const private_handle_t *hnd, struct android_ycbcr y
       unsigned int alignment = 4096;
       uint64_t field_base;
       height = (height + 1) >> 1;
+      #ifndef QMAA
       uv_stride = MMM_COLOR_FMT_UV_STRIDE(MMM_COLOR_FMT_NV12_UBWC, INT(width));
       uv_height = MMM_COLOR_FMT_UV_SCANLINES(MMM_COLOR_FMT_NV12_UBWC, INT(height));
+      #endif
       uv_size = ALIGN((uv_stride * uv_height), alignment);
       field_base = hnd->base + plane_info[1].offset + uv_size;
       memset(ycbcr[1].reserved, 0, sizeof(ycbcr[1].reserved));
@@ -281,13 +284,12 @@ BufferManager::~BufferManager() {
 
 void BufferManager::SetGrallocDebugProperties(gralloc::GrallocProperties props) {
   allocator_->SetProperties(props);
-  if (AdrenoMemInfo::GetInstance()) {
-    AdrenoMemInfo::GetInstance()->AdrenoSetProperties(props);
-  }
+  AdrenoMemInfo::GetInstance()->AdrenoSetProperties(props);
 }
 
 Error BufferManager::FreeBuffer(std::shared_ptr<Buffer> buf) {
   auto hnd = buf->handle;
+  unsigned int size = hnd->size;
   ALOGD_IF(enable_logs, "FreeBuffer handle:%p", hnd);
 
   if (private_handle_t::validate(hnd) != 0) {
@@ -297,7 +299,10 @@ Error BufferManager::FreeBuffer(std::shared_ptr<Buffer> buf) {
 
   auto meta_size = GetMetaDataSize(hnd->reserved_size, buf->custom_content_md_size);
 
-  if (allocator_->FreeBuffer(reinterpret_cast<void *>(hnd->base), hnd->size, hnd->offset, hnd->fd,
+  if (hnd->ubwcp_format)
+    size = hnd->linear_size;
+
+  if (allocator_->FreeBuffer(reinterpret_cast<void *>(hnd->base), size, hnd->offset, hnd->fd,
                              buf->ion_handle_main) != 0) {
     return Error::BAD_BUFFER;
   }
@@ -316,11 +321,11 @@ Error BufferManager::FreeBuffer(std::shared_ptr<Buffer> buf) {
 
 Error BufferManager::ValidateBufferSize(private_handle_t const *hnd, BufferInfo info) {
   unsigned int size, alignedw, alignedh;
-  unsigned int max_bpp =
-      gralloc::GetBppForUncompressedRGB(static_cast<int>(PixelFormat::RGBA_FP16));
+  int bpp = gralloc::GetBpp(static_cast<int>(info.format));
+  bpp = (bpp == -1 || bpp == 0) ? 1 : bpp;
   info.format = GetImplDefinedFormat(info.usage, info.format);
   int ret = GetBufferSizeAndDimensions(info, &size, &alignedw, &alignedh);
-  if ((ret < 0) || (OVERFLOW((alignedw * max_bpp), alignedh))) {
+  if ((ret < 0) || (OVERFLOW((alignedw * bpp), alignedh))) {
     return Error::BAD_BUFFER;
   }
   auto ion_fd_size = static_cast<unsigned int>(lseek(hnd->fd, 0, SEEK_END));
@@ -352,8 +357,8 @@ void BufferManager::RegisterHandleLocked(const private_handle_t *hnd, int ion_ha
       buffer->custom_content_md_region_ptr = nullptr;
     }
 #else
-    buffer->reserved_size = hnd->reserved_size;
-    buffer->reserved_region_ptr = reinterpret_cast<void *>(hnd->base_metadata + sizeof(MetaData_t));
+    buffer->reserved_region_ptr = reinterpret_cast<void *>(&(metadata->reservedRegion.data));
+    buffer->reserved_size = metadata->reservedRegion.size;
 #endif
   }
 
@@ -411,11 +416,17 @@ std::shared_ptr<BufferManager::Buffer> BufferManager::GetBufferFromHandleLocked(
 
 Error BufferManager::MapBuffer(private_handle_t const *handle) {
   private_handle_t *hnd = const_cast<private_handle_t *>(handle);
+  unsigned int size = hnd->size;
   ALOGD_IF(enable_logs, "Map buffer handle:%p id: %" PRIu64, hnd, hnd->id);
 
   hnd->base = 0;
-  if (allocator_->MapBuffer(reinterpret_cast<void **>(&hnd->base), hnd->size, hnd->offset,
-                            hnd->fd) != 0) {
+  UbwcpUtils::GetInstance()->ConfigUBWCPAttributes(handle);
+
+  if (hnd->ubwcp_format)
+    size = hnd->linear_size;
+
+  if (allocator_->MapBuffer(reinterpret_cast<void **>(&hnd->base), size, hnd->offset, hnd->fd) !=
+      0) {
     return Error::BAD_BUFFER;
   }
   return Error::NONE;
@@ -503,6 +514,8 @@ Error BufferManager::LockBuffer(const private_handle_t *hnd, uint64_t usage) {
     handle->flags |= qtigralloc::PRIV_FLAGS_NEEDS_FLUSH;
   }
 
+  buf->lock_count++;
+
   return err;
 }
 
@@ -512,7 +525,8 @@ Error BufferManager::FlushBuffer(const private_handle_t *handle) {
 
   private_handle_t *hnd = const_cast<private_handle_t *>(handle);
   auto buf = GetBufferFromHandleLocked(hnd);
-  if (buf == nullptr) {
+  if (buf == nullptr || buf->lock_count <= 0) {
+    ALOGW("%s: A bad or an unlocked buffer.", __FUNCTION__);
     return Error::BAD_BUFFER;
   }
 
@@ -530,7 +544,7 @@ Error BufferManager::RereadBuffer(const private_handle_t *handle) {
 
   private_handle_t *hnd = const_cast<private_handle_t *>(handle);
   auto buf = GetBufferFromHandleLocked(hnd);
-  if (buf == nullptr) {
+  if (buf == nullptr || buf->lock_count <= 0) {
     return Error::BAD_BUFFER;
   }
 
@@ -545,25 +559,31 @@ Error BufferManager::RereadBuffer(const private_handle_t *handle) {
 Error BufferManager::UnlockBuffer(const private_handle_t *handle) {
   std::lock_guard<std::mutex> lock(buffer_lock_);
   auto status = Error::NONE;
-
   private_handle_t *hnd = const_cast<private_handle_t *>(handle);
+
   auto buf = GetBufferFromHandleLocked(hnd);
-  if (buf == nullptr) {
+  if (buf == nullptr || buf->lock_count <= 0) {
+    ALOGW("%s: A bad or an already unlocked buffer.", __FUNCTION__);
     return Error::BAD_BUFFER;
   }
 
-  if (hnd->flags & qtigralloc::PRIV_FLAGS_NEEDS_FLUSH) {
-    if (allocator_->CleanBuffer(reinterpret_cast<void *>(hnd->base), hnd->size, hnd->offset,
-                                buf->ion_handle_main, CACHE_CLEAN, hnd->fd) != 0) {
-      status = Error::BAD_BUFFER;
-    }
-    hnd->flags &= ~qtigralloc::PRIV_FLAGS_NEEDS_FLUSH;
-  } else {
-    if (allocator_->CleanBuffer(reinterpret_cast<void *>(hnd->base), hnd->size, hnd->offset,
-                                buf->ion_handle_main, CACHE_READ_DONE, hnd->fd) != 0) {
-      status = Error::BAD_BUFFER;
+  // Avoid unlocking early for nested lock case
+  if (buf->lock_count == 1) {
+    if (hnd->flags & qtigralloc::PRIV_FLAGS_NEEDS_FLUSH) {
+      if (allocator_->CleanBuffer(reinterpret_cast<void *>(hnd->base), hnd->size, hnd->offset,
+                                  buf->ion_handle_main, CACHE_CLEAN, hnd->fd) != 0) {
+        status = Error::BAD_BUFFER;
+      }
+      hnd->flags &= ~qtigralloc::PRIV_FLAGS_NEEDS_FLUSH;
+    } else {
+      if (allocator_->CleanBuffer(reinterpret_cast<void *>(hnd->base), hnd->size, hnd->offset,
+                                  buf->ion_handle_main, CACHE_READ_DONE, hnd->fd) != 0) {
+        status = Error::BAD_BUFFER;
+      }
     }
   }
+
+  buf->lock_count = (status == Error::NONE) ? buf->lock_count - 1 : buf->lock_count;
 
   return status;
 }
@@ -602,15 +622,8 @@ Error BufferManager::AllocateBuffer(const BufferDescriptor &descriptor, buffer_h
     return Error::BAD_BUFFER;
   std::lock_guard<std::mutex> buffer_lock(buffer_lock_);
 
-  uint64_t reserved_size = descriptor.GetReservedSize();
   uint64_t usage = descriptor.GetUsage();
   int format = GetImplDefinedFormat(usage, descriptor.GetFormat());
-  uint64_t custom_content_md_reserved_size = GetCustomContentMetadataSize(format, usage);
-  if (reserved_size + sizeof(MetaData_t) + getpagesize() + custom_content_md_reserved_size >=
-      UINT32_MAX) {
-    return Error::UNSUPPORTED;
-  }
-
   uint32_t layer_count = descriptor.GetLayerCount();
 
   unsigned int size;
@@ -659,6 +672,7 @@ Error BufferManager::AllocateBuffer(const BufferDescriptor &descriptor, buffer_h
 
   // Allocate memory for MetaData
   AllocData e_data;
+  uint64_t custom_content_md_reserved_size = GetCustomContentMetadataSize(format, usage);
   e_data.size = static_cast<unsigned int>(GetMetaDataSize(descriptor.GetReservedSize(),
                                                           custom_content_md_reserved_size));
   e_data.handle = data.handle;
@@ -723,15 +737,27 @@ Error BufferManager::AllocateBuffer(const BufferDescriptor &descriptor, buffer_h
   metadata->crop.right = hnd->width;
   metadata->crop.bottom = hnd->height;
 
+#ifdef QTI_HEAP_NAME
+  auto heap_name_length = std::min(data.heap_name.size(), size_t(MAX_NAME_LEN - 1));
+  heap_name_length = data.heap_name.copy(metadata->heapName, heap_name_length);
+  metadata->heapName[heap_name_length] = '\0';
+#endif
+
   UnmapAndReset(hnd);
 
   *handle = hnd;
 
   RegisterHandleLocked(hnd, data.ion_handle, e_data.ion_handle);
-  ALOGD_IF(enable_logs, "Allocated buffer handle: %p id: %" PRIu64, hnd, hnd->id);
-  if (enable_logs) {
-    private_handle_t::Dump(hnd);
-  }
+  ALOGD_IF(enable_logs,
+           "Allocated buffer info: handle id:%" PRIu64
+           " wxh:%dx%d uwxuh:%dx%d size: %d fd:%d fd_meta:%d flags:0x%x "
+           "usage:0x%" PRIx64
+           "  format:0x%x layer_count: %d reserved_size: %d"
+           " name:\"%s\" requested_format:0x%x requested_usage:0x%" PRIx64 "",
+           hnd->id, hnd->width, hnd->height, hnd->unaligned_width, hnd->unaligned_height, hnd->size,
+           hnd->fd, hnd->fd_metadata, hnd->flags, hnd->usage, hnd->format, hnd->layer_count,
+           hnd->reserved_size, descriptor.GetName().c_str(), descriptor.GetFormat(),
+           descriptor.GetUsage());
   return Error::NONE;
 }
 
@@ -865,9 +891,11 @@ Error BufferManager::GetMetadataValue(private_handle_t *handle, int64_t metadata
     return Error::BAD_BUFFER;
   }
 
+  auto metadata = reinterpret_cast<MetaData_t *>(handle->base_metadata);
   if (metadatatype_value == QTI_CUSTOM_CONTENT_METADATA) {
     Error error = Error::NONE;
     void *custom_content_md_region = buf->custom_content_md_region_ptr;
+    uint64_t custom_content_md_region_size = buf->custom_content_md_size;
 
       if (buf->custom_content_md_region_ptr == nullptr ||
           buf->custom_content_md_size != sizeof(CustomContentMetadata)) {
@@ -901,6 +929,21 @@ static Error GetCustomMetadataHelper(void *custom_content_md_region_ptr,
 }
 #endif
 
+int BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_value, void *outData,
+                               size_t outDataSize) {
+  hidl_vec<uint8_t> out;
+  out.resize(outDataSize);
+
+  auto error = GetMetadata(handle, metadatatype_value, &out);
+  if (error == Error::NONE) {
+    if (outData != nullptr && out.size() <= outDataSize) {
+      memcpy(outData, out.data(), out.size());
+    }
+    return out.size();
+  }
+  return -(static_cast<int>(error));
+}
+
 Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_value,
                                  hidl_vec<uint8_t> *out) {
   std::lock_guard<std::mutex> lock(buffer_lock_);
@@ -917,7 +960,9 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
   auto metadata = reinterpret_cast<MetaData_t *>(handle->base_metadata);
 
   void *metadata_ptr = nullptr;
-  Error error = GetMetaDataByReference(handle, metadatatype_value, &metadata_ptr);
+  auto result = GetMetaDataByReference(handle, metadatatype_value, &metadata_ptr);
+  Error error = Error::NONE;
+  std::string metadata_name = "";
   switch (metadatatype_value) {
     case (int64_t)StandardMetadataType::BUFFER_ID:
       if (metadata_ptr != nullptr) {
@@ -1076,6 +1121,7 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
             static_cast<float>(metadata->color.masteringDisplayInfo.minDisplayLuminance) / 10000.0f;
         android::gralloc4::encodeSmpte2086(mastering_display_values, out);
       } else {
+        out->resize(0);
         android::gralloc4::encodeSmpte2086(std::nullopt, out);
       }
       break;
@@ -1090,6 +1136,7 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
             10000.0f;
         android::gralloc4::encodeCta861_3(content_light_level, out);
       } else {
+        out->resize(0);
         android::gralloc4::encodeCta861_3(std::nullopt, out);
       }
       break;
@@ -1234,9 +1281,15 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
         return Error::BAD_VALUE;
       }
       break;
+    case (int64_t)StandardMetadataType::STRIDE:
+      metadata_name = "android.hardware.graphics.common.StandardMetadataType";
+      [[fallthrough]];
     case QTI_ALIGNED_WIDTH_IN_PIXELS:
+      if (metadata_name == "") {
+        metadata_name = qtigralloc::MetadataType_AlignedWidthInPixels.name;
+      }
       if (metadata_ptr != nullptr) {
-        android::gralloc4::encodeUint32(qtigralloc::MetadataType_AlignedWidthInPixels,
+        android::gralloc4::encodeUint32({metadata_name, (int64_t)metadatatype_value},
                                         *reinterpret_cast<uint32_t *>(metadata_ptr), out);
       } else {
         return Error::BAD_VALUE;
@@ -1406,11 +1459,40 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
                                       buf->custom_content_md_size, out);
       break;
 #endif
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+      if (metadata_ptr != nullptr) {
+        std::string heap_name(reinterpret_cast<char *>(metadata_ptr));
+        android::gralloc4::encodeString(qtigralloc::MetadataType_HeapName, heap_name, out);
+      } else {
+        return Error::BAD_VALUE;
+      }
+      break;
+#endif
+#ifdef QTI_BUFFER_DEQUEUE_DURATION
+    case QTI_BUFFER_DEQUEUE_DURATION:
+      if (metadata_ptr != nullptr) {
+        android::gralloc4::encodeInt64(qtigralloc::MetadataType_BufferDequeueDuration,
+                                       *reinterpret_cast<int64_t *>(metadata_ptr), out);
+      } else {
+        return Error::BAD_VALUE;
+      }
+      break;
+#endif
     default:
       error = Error::UNSUPPORTED;
   }
 
   return error;
+}
+
+Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_value,
+                                 const void *metadata, size_t metadataSize) {
+  hidl_vec<uint8_t> in;
+  in.resize(metadataSize);
+
+  memcpy(in.data(), metadata, metadataSize);
+  return SetMetadata(handle, metadatatype_value, in);
 }
 
 Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_value,
@@ -1426,9 +1508,6 @@ Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_
 
   if (!handle->base_metadata) {
     return Error::BAD_BUFFER;
-  }
-  if (in.size() == 0) {
-    return Error::UNSUPPORTED;
   }
 
   auto metadata = reinterpret_cast<MetaData_t *>(handle->base_metadata);
@@ -1451,10 +1530,14 @@ Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_
     case (int64_t)StandardMetadataType::CHROMA_SITING:
     case (int64_t)StandardMetadataType::INTERLACED:
     case (int64_t)StandardMetadataType::COMPRESSION:
+    case (int64_t)StandardMetadataType::STRIDE:
     case QTI_FD:
     case QTI_PRIVATE_FLAGS:
     case QTI_ALIGNED_WIDTH_IN_PIXELS:
     case QTI_ALIGNED_HEIGHT_IN_PIXELS:
+#ifdef QTI_HEAP_NAME
+    case QTI_HEAP_NAME:
+#endif
 #ifdef QTI_CUSTOM_DIMENSIONS_STRIDE
     case QTI_CUSTOM_DIMENSIONS_STRIDE:
 #endif
@@ -1476,10 +1559,7 @@ Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_
       if (android::gralloc4::decodeDataspace(in, &dataspace)) {
         return Error::UNSUPPORTED;
       }
-      // Avoid setting standard dataspace flag for unknown/invalid dataspace
-      if (dataspaceToColorMetadata(dataspace, &metadata->color) != Error::NONE) {
-        return Error::NONE;
-      }
+      dataspaceToColorMetadata(dataspace, &metadata->color);
       break;
     case (int64_t)StandardMetadataType::BLEND_MODE:
       BlendMode mode;
@@ -1693,6 +1773,14 @@ Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_
             android::hardware::graphics::mapper::V4_0::Error::NONE) {
           return Error::BAD_VALUE;
         }
+      }
+      break;
+#endif
+#ifdef QTI_BUFFER_DEQUEUE_DURATION
+    case QTI_BUFFER_DEQUEUE_DURATION:
+      if (android::gralloc4::decodeInt64(qtigralloc::MetadataType_BufferDequeueDuration, in,
+                                         &metadata->bufferDequeueDuration)) {
+        return Error::UNSUPPORTED;
       }
       break;
 #endif

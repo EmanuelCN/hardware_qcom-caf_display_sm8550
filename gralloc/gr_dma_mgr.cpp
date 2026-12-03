@@ -1,5 +1,4 @@
 /*
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -26,6 +25,10 @@
  * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
  * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * Changes from Qualcomm Innovation Center are provided under the following license:
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
 
 #define ATRACE_TAG (ATRACE_TAG_GRAPHICS | ATRACE_TAG_HAL)
@@ -87,6 +90,15 @@ void DmaManager::InitMemUtils() {
     ALOGW("GetMemBuf failed!! %d", err);
     return;
   }
+
+  // check heap availability
+  auto heap_list = buffer_allocator_.GetDmabufHeapList();
+
+  movable_heap_system_available_ = heap_list.find("system-movable") != heap_list.end();
+  movable_heap_ubwcp_available_ = heap_list.find("ubwcp-movable") != heap_list.end();
+
+  ALOGI("system movable heap is %d ", movable_heap_system_available_);
+  ALOGI("ubwcp movable heap is %d ", movable_heap_ubwcp_available_);
 }
 
 void DmaManager::DeinitMemUtils() {
@@ -237,10 +249,44 @@ int DmaManager::SecureMemPerms(AllocData *data) {
   return ret;
 }
 
-void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, std::string *dma_heap_name,
-                             std::vector<std::string> *dma_vm_names, unsigned int *alloc_type,
-                             unsigned int * /* dmaflags */, unsigned int *alloc_size) {
+void DmaManager::GetCSFVersion() {
+  if (csf_initialized_) {
+    return;
+  }
+#ifdef TARGET_USES_SMMU_PROXY
+  int fd = open(smmu_proxy_node_.c_str(), O_RDONLY);
+  if (fd < 0) {
+    ALOGW("Failed to open smmu proxy node = %s, error = %s", smmu_proxy_node_.c_str(),
+          strerror(errno));
+    return;
+  }
+  if (ioctl(fd, QTI_SMMU_PROXY_GET_VERSION_IOCTL, &csf_version_)) {
+    ALOGW("%s: QTI_SMMU_PROXY_GET_VERSION_IOCTL failed with error - %s", __FUNCTION__,
+          strerror(errno));
+    return;
+  }
+  csf_initialized_ = true;
+#endif
+  return;
+}
+
+bool DmaManager::CSFEnabled() {
+#ifdef TARGET_USES_SMMU_PROXY
+  if ((csf_version_.max_ver == 5 && csf_version_.arch_ver == 2) || csf_version_.arch_ver > 2) {
+    return true;
+  }
+#endif
+  return false;
+}
+
+void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, int format,
+                             std::string *dma_heap_name, std::vector<std::string> *dma_vm_names,
+                             unsigned int *alloc_type, unsigned int * /* dmaflags */,
+                             unsigned int *alloc_size) {
+  // Query Camera Security Framework in order to allocate from legacy/non-legacy heap
+  GetCSFVersion();
   std::string heap_name = "qcom,system";
+
   unsigned int type = 0;
   if (usage & GRALLOC_USAGE_PROTECTED) {
     if (usage & GRALLOC_USAGE_PRIVATE_SECURE_DISPLAY) {
@@ -252,19 +298,28 @@ void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, std::string *dma_
       if (property_get(SECURE_PREVIEW_ONLY_PROP, property, NULL) > 0) {
         secure_preview_only = atoi(property);
       }
-      heap_name = "qcom,display";
+      // CSF 2.5 version and up
+      if (CSFEnabled()) {
+        heap_name = "qcom,system";
+        *alloc_size = ALIGN(*alloc_size, SIZE_2MB);
+      } else {
+        heap_name = "qcom,display";
+      }
       if (usage & GRALLOC_USAGE_PRIVATE_CDSP) {
         dma_vm_names->push_back("qcom,cp_cdsp");
       }
-      if (usage & BufferUsage::COMPOSER_OVERLAY) {
-        if (secure_preview_only) {
-          dma_vm_names->push_back("qcom,cp_camera_preview");
+      // Below CSF 2.5
+      if (!CSFEnabled()) {
+        if ((usage & BufferUsage::COMPOSER_OVERLAY)) {
+          if (secure_preview_only) {
+            dma_vm_names->push_back("qcom,cp_camera_preview");
+          } else {
+            dma_vm_names->push_back("qcom,cp_camera");
+            dma_vm_names->push_back("qcom,cp_camera_preview");
+          }
         } else {
           dma_vm_names->push_back("qcom,cp_camera");
-          dma_vm_names->push_back("qcom,cp_camera_preview");
         }
-      } else {
-        dma_vm_names->push_back("qcom,cp_camera");
       }
     } else if (usage & GRALLOC_USAGE_PRIVATE_CDSP) {
       heap_name = "qcom,secure-cdsp";
@@ -272,11 +327,17 @@ void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, std::string *dma_
       heap_name = "qcom,secure-pixel";
     }
     type |= qtigralloc::PRIV_FLAGS_SECURE_BUFFER;
+  } else {
+    if (usage & BufferUsage::CAMERA_OUTPUT) {
+      //Allocate buffer from qcom,moveable heap for only camera use case
+      if (movable_heap_system_available_)
+        heap_name = "qcom,system-movable";
+    }
   }
 
   if (usage & GRALLOC_USAGE_PRIVATE_TRUSTED_VM) {
     // Allocate buffer from system heap and align the size to 2MB for all trusted UI use cases
-    heap_name = "qcom,display";
+    heap_name = "qcom,system";
     *alloc_size = ALIGN(*alloc_size, SIZE_2MB);
   }
 
@@ -288,6 +349,11 @@ void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, std::string *dma_
       ALOGI("gralloc::sns_direct_data with adsp_heap");
       heap_name = "qcom,adsp";
     }
+  }
+
+  if (IsUBwcPEnabled(format, usage)) {
+    heap_name = "qcom,ubwcp";
+    ALOGI("UBWCP enabled:%d heap_name:%s", IsUBwcPEnabled(format, usage), heap_name.c_str());
   }
 
   *alloc_type = type;
@@ -347,7 +413,7 @@ int DmaManager::SetBufferPermission(int fd, BufferPermission *buf_perm, int64_t 
   }
   if (!vm_params.empty()) {
     ret = mem_buf_->Export(fd, vm_params, shared, mem_hdl);
-    ALOGI("fd %d mem_hdl %lld ret %d", fd, *mem_hdl, ret);
+    ALOGI("fd %d mem_hdl %ld ret %d", fd, *mem_hdl, ret);
   }
   return ret;
 }
