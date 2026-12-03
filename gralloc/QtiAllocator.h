@@ -1,6 +1,8 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
  *
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are
  * met:
@@ -34,8 +36,9 @@
 #include <hidl/Status.h>
 #include <vendor/qti/hardware/display/allocator/4.0/IQtiAllocator.h>
 
-#include "gr_buf_mgr.h"
-#include "gr_utils.h"
+#include <memory>
+
+#include "QtiAllocatorAIDL.h"
 
 namespace vendor {
 namespace qti {
@@ -45,31 +48,25 @@ namespace allocator {
 namespace V4_0 {
 namespace implementation {
 
-using ::android::sp;
-using ::android::hardware::hidl_array;
-using ::android::hardware::hidl_memory;
-using ::android::hardware::hidl_string;
 using ::android::hardware::hidl_vec;
 using ::android::hardware::Return;
-using ::android::hardware::Void;
-using android::hardware::graphics::allocator::V4_0::IAllocator;
-using ::android::hidl::base::V1_0::DebugInfo;
-using ::android::hidl::base::V1_0::IBase;
-using gralloc::BufferManager;
 using vendor::qti::hardware::display::allocator::V4_0::IQtiAllocator;
 
+// HIDL IAllocator 4.0 / IQtiAllocator 4.0 for clients that have not moved to the AIDL allocator.
+// Allocation is forwarded to the AIDL allocator of the same process, so both interfaces share one
+// allocation path and one BufferManager.
 class QtiAllocator : public IQtiAllocator {
  public:
-  QtiAllocator();
+  explicit QtiAllocator(
+      std::shared_ptr<aidl::android::hardware::graphics::allocator::impl::QtiAllocatorAIDL>
+          allocator);
 
   // Methods from ::android::hardware::graphics::allocator::V4_0::IAllocator follow.
   Return<void> allocate(const hidl_vec<uint8_t> &descriptor, uint32_t count,
                         allocate_cb _hidl_cb) override;
 
-  // Methods from ::android::hidl::base::V1_0::IBase follow.
  private:
-  BufferManager *buf_mgr_ = nullptr;
-  bool enable_logs_;
+  std::shared_ptr<aidl::android::hardware::graphics::allocator::impl::QtiAllocatorAIDL> allocator_;
 };
 
 }  // namespace implementation

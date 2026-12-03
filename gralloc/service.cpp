@@ -38,11 +38,14 @@
 
 #include <string>
 
+#include "QtiAllocator.h"
 #include "QtiAllocatorAIDL.h"
 
 using android::hardware::configureRpcThreadpool;
 using android::hardware::joinRpcThreadpool;
 using aidl::android::hardware::graphics::allocator::impl::QtiAllocatorAIDL;
+using IQtiAllocator4 = vendor::qti::hardware::display::allocator::V4_0::IQtiAllocator;
+using QtiAllocator4 = vendor::qti::hardware::display::allocator::V4_0::implementation::QtiAllocator;
 
 int main(int, char **) {
   // same as SF main thread
@@ -71,7 +74,18 @@ int main(int, char **) {
 
   ABinderProcess_setThreadPoolMaxThreadCount(4);
   ABinderProcess_startThreadPool();
-  ABinderProcess_joinThreadPool();
+
+  // HIDL allocator 4.0 for clients that still use it (e.g. the composer and camera blobs);
+  // it forwards to the AIDL allocator registered above.
+  configureRpcThreadpool(4, true /*callerWillJoin*/);
+  android::sp<IQtiAllocator4> service4 = new QtiAllocator4(allocator);
+  if (service4->registerAsService() != android::OK) {
+    ALOGE("Cannot register QTI Allocator 4 service");
+    return -EINVAL;
+  }
+  ALOGI("Initialized qti-allocator 4");
+
+  joinRpcThreadpool();
 
   return 0;
 }
