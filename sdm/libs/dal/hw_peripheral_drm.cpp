@@ -335,6 +335,18 @@ void HWPeripheralDRM::SetDestScalarData(const HWLayersInfo &hw_layer_info) {
     dest_scalar_data->lm_width = dest_scale_info->mixer_width;
     dest_scalar_data->lm_height = dest_scale_info->mixer_height;
     dest_scalar_data->scaler_cfg = reinterpret_cast<uint64_t>(&scale->scaler_v2);
+#ifdef DEST_SCALER_SINGLE_PIPE
+    // The 6.6 display driver takes the DS merge mode of SDE 9.0 and later from userspace and has
+    // no default for 0. Derive it from the DS blocks in use, one per layer mixer, as the 5.15
+    // driver did.
+    if (dest_scaler_blocks_used_ == 4) {
+      dest_scalar_data->merge_mode = DEST_SCALER_QUAD_PIPE;
+    } else if (dest_scaler_blocks_used_ == 2) {
+      dest_scalar_data->merge_mode = DEST_SCALER_DUAL_PIPE;
+    } else {
+      dest_scalar_data->merge_mode = DEST_SCALER_SINGLE_PIPE;
+    }
+#endif
 
     if (std::memcmp(&dest_scalar_cache_[i].scalar_data, scale, sizeof(SDEScaler)) ||
         dest_scalar_cache_[i].flags != dest_scalar_data->flags) {
