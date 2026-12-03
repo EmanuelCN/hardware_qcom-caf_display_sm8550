@@ -54,14 +54,14 @@ static inline ndk::ScopedAStatus ToBinderStatus(Error error) {
     case Error::BAD_DESCRIPTOR:
       ret = AllocationError::BAD_DESCRIPTOR;
       break;
-    case Error::NO_RESOURCES:
-      ret = AllocationError::NO_RESOURCES;
-      break;
     case Error::UNSUPPORTED:
       ret = AllocationError::UNSUPPORTED;
       break;
-    default:
+    case Error::NONE:
       return ndk::ScopedAStatus::ok();
+    default:
+      ret = AllocationError::NO_RESOURCES;
+      break;
   }
 
   return ndk::ScopedAStatus::fromServiceSpecificError(static_cast<int32_t>(ret));
@@ -359,22 +359,51 @@ end:
   return 0;
 }
 
+// A failed fd duplication can leave a handle in the result with an invalid fd.
+static bool IsCompleteAllocation(const AllocationResult &result, int32_t count) {
+  if (result.buffers.size() != static_cast<size_t>(count)) {
+    return false;
+  }
+  for (const auto &buffer : result.buffers) {
+    if (buffer.fds.empty()) {
+      return false;
+    }
+    for (const auto &fd : buffer.fds) {
+      if (fd.get() < 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 ndk::ScopedAStatus QtiAllocatorAIDL::AllocateBuffer(gralloc::BufferDescriptor desc, int32_t count,
                                                     AllocationResult *result) {
-  std::vector<buffer_handle_t> buffers;
-  auto err = Error::UNSUPPORTED;
+  if (count < 0) {
+    return ToBinderStatus(Error::BAD_DESCRIPTOR);
+  }
 
+  std::vector<buffer_handle_t> buffers;
   if (snap_helper_->IsSnapAllocEnabled()) {
     auto status = snap_helper_->Allocate(desc, count, result);
-    if (status) {
+    if (status == SnapError::NO_RESOURCES || status == SnapError::BAD_BUFFER) {
+      return ToBinderStatus(Error::NO_RESOURCES);
+    }
+    if (status == SnapError::BAD_DESCRIPTOR) {
+      return ToBinderStatus(Error::BAD_DESCRIPTOR);
+    }
+    if (status != SnapError::NONE) {
       return ToBinderStatus(Error::UNSUPPORTED);
     }
   } else {
     buffers.reserve(count);
-    for (uint32_t i = 0; i < count; i++) {
+    for (int32_t i = 0; i < count; i++) {
       buffer_handle_t buffer;
-      err = buf_mgr_->AllocateBuffer(desc, &buffer);
+      auto err = buf_mgr_->AllocateBuffer(desc, &buffer);
       if (err != Error::NONE) {
+        for (auto allocated : buffers) {
+          buf_mgr_->ReleaseBuffer(QTI_HANDLE_CONST(allocated));
+        }
         return ToBinderStatus(err);
       }
       buffers.emplace_back(buffer);
@@ -391,15 +420,17 @@ ndk::ScopedAStatus QtiAllocatorAIDL::AllocateBuffer(gralloc::BufferDescriptor de
     }
   }
 
-  if (enable_allocation_data_dumping_) {
+  const bool complete = IsCompleteAllocation(*result, count);
+  if (complete && enable_allocation_data_dumping_ && count > 0) {
     dumpAllocationData(buffers, result, desc, count);
   }
 
-  if (!snap_helper_->IsSnapAllocEnabled()) {
-    for (int32_t i = 0; i < count; i++) {
-      buffer_handle_t buffer = buffers[i];
-      buf_mgr_->ReleaseBuffer(QTI_HANDLE_CONST(buffer));
-    }
+  for (auto buffer : buffers) {
+    buf_mgr_->ReleaseBuffer(QTI_HANDLE_CONST(buffer));
+  }
+  if (!complete) {
+    result->buffers.clear();
+    return ToBinderStatus(Error::NO_RESOURCES);
   }
   return ndk::ScopedAStatus::ok();
 }
