@@ -42,6 +42,11 @@ AIMapper_Error GetMetadataState(buffer_handle_t buffer_handle, SnapMetadataType 
                                 bool *out) {
   AIMapper_Error error = LazyInit();
   if (error == AIMAPPER_ERROR_NONE) {
+    // Without SnapAlloc (Kalama) the helper fails every call with UNSUPPORTED
+    // and warns each time. Fail the same way without the warning.
+    if (buffer_handle != nullptr && !snap_helper_->IsSnapAllocEnabled()) {
+      return AIMAPPER_ERROR_UNSUPPORTED;
+    }
     return (static_cast<AIMapper_Error>(snap_helper_->GetMetadataState(
         const_cast<native_handle_t *>(buffer_handle), metadata_type, out)));
   }
@@ -81,6 +86,9 @@ AIMapper_Error GetFromBufferDescriptor(BufferDescriptorInfo aidl_desc,
                                        bool convert_to_hidl_bytestream) {
   AIMapper_Error error = LazyInit();
   if (error == AIMAPPER_ERROR_NONE) {
+    if (!snap_helper_->IsSnapAllocEnabled()) {
+      return AIMAPPER_ERROR_UNSUPPORTED;
+    }
     return (static_cast<AIMapper_Error>(snap_helper_->GetFromBufferDescriptor(
         ConvertAidlToGrallocDescriptor(aidl_desc), static_cast<uint64_t>(metadata_type), out,
         convert_to_hidl_bytestream)));

@@ -501,7 +501,7 @@ extern "C" Error AIMapper_loadIMapper(AIMapper *_Nullable *_Nonnull outImplement
   }
 
   // Return Gralloc4 back-end based implementation if SnapAlloc is unavailable
-  ALOGE(
+  ALOGI(
       "Gralloc4 is deprecated, please enable SnapAlloc and switch to the supported QtiMapper5 "
       "instance");
   static ::vendor::mapper::IMapperProvider<QtiMapper5Legacy> provider;
