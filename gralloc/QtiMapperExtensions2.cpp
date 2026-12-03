@@ -26,7 +26,7 @@ extern "C" Error IQtiMapperExt_loadIMapperExt(
     return provider.load(outImplementation);
   }
 
-  ALOGE("Enable SnapAlloc to use stable-c IQtiMapperExtV2");
+  ALOGD_IF(enable_logs, "Enable SnapAlloc to use stable-c IQtiMapperExtV2");
   return IQTIMAPPEREXT_ERROR_UNSUPPORTED;
 }
 
