@@ -45,6 +45,8 @@
 
 #include "QtiMapperExtensions.h"
 #include "gr_buf_mgr.h"
+#include "gr_snap_helper.h"
+
 namespace vendor {
 namespace qti {
 namespace hardware {
@@ -219,6 +221,8 @@ class QtiMapper : public IQtiMapper {
 
  private:
   BufferManager *buf_mgr_ = nullptr;
+  gralloc::GrallocSnapHelperLegacy *snap_helper_ = nullptr;
+
   Error CreateDescriptor(const BufferDescriptorInfo_4_0 &descriptor_info,
                          IMapperBufferDescriptor *descriptor);
   bool ValidDescriptor(const IMapper::BufferDescriptorInfo &bd);
@@ -292,6 +296,9 @@ class QtiMapper : public IQtiMapper {
 #endif
 #ifdef QTI_CUSTOM_CONTENT_METADATA
       {qtigralloc::MetadataType_CustomContentMetadata, "Custom content metadata", true, true},
+#endif
+#ifdef QTI_HEAP_NAME
+      {qtigralloc::MetadataType_HeapName, "Heap name", true, false},
 #endif
   };
 };
