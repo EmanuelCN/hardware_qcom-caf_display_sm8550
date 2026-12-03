@@ -709,11 +709,11 @@ int32_t QtiMapper5Legacy::getMetadata(buffer_handle_t _Nonnull buffer,
 
 /*
  * Stable-C (mapper 5) clients such as the Adreno driver read QTI vendor metadata as raw values
- * of the sizes in type_to_size_, keyed by SnapMetadataType. The gralloc4 back-end encodes
- * vendor metadata as gralloc4 byte streams (type header + payload) and does not know the
- * SnapAlloc-only types, so without SnapAlloc every such query fails. Answer the SnapAlloc-only
- * types from the private handle, and strip the gralloc4 header from the scalar types that keep
- * their meaning and payload between the two back-ends.
+ * of the sizes in QtiMapper5::type_to_size_, keyed by SnapMetadataType. The gralloc4 back-end
+ * encodes vendor metadata as gralloc4 byte streams (type header + payload) and does not know
+ * the SnapAlloc-only types, so without SnapAlloc every such query fails. Answer the
+ * SnapAlloc-only types from the private handle, and strip the gralloc4 header from the scalar
+ * types that keep their meaning and payload between the two back-ends.
  */
 int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHandle,
                                                int64_t metadataType, void *_Nonnull outData,
@@ -726,8 +726,9 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
   }
   auto hnd = QTI_HANDLE_CONST(bufferHandle);
 
+  // A size query passes a null outData; write only when the caller's buffer is big enough.
   auto put = [&](const void *value, size_t size) -> int32_t {
-    if (outDataSize >= size) {
+    if (outData && outDataSize >= size) {
       memcpy(outData, value, size);
     }
     return static_cast<int32_t>(size);
@@ -739,22 +740,92 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
       return put(&allocation_size, sizeof(allocation_size));
     }
     case SnapMetadataType::IS_UBWC: {
-      int32_t is_ubwc = (hnd->flags & (qtigralloc::PRIV_FLAGS_UBWC_ALIGNED |
+      int64_t is_ubwc = (hnd->flags & (qtigralloc::PRIV_FLAGS_UBWC_ALIGNED |
                                        qtigralloc::PRIV_FLAGS_UBWC_ALIGNED_PI)) ? 1 : 0;
       return put(&is_ubwc, sizeof(is_ubwc));
     }
     case SnapMetadataType::IS_TILE_RENDERED: {
-      int32_t is_tile_rendered = (hnd->flags & qtigralloc::PRIV_FLAGS_TILE_RENDERED) ? 1 : 0;
+      int64_t is_tile_rendered = (hnd->flags & qtigralloc::PRIV_FLAGS_TILE_RENDERED) ? 1 : 0;
       return put(&is_tile_rendered, sizeof(is_tile_rendered));
     }
     case SnapMetadataType::IS_CACHED: {
-      int32_t is_cached = (hnd->flags & qtigralloc::PRIV_FLAGS_CACHED) ? 1 : 0;
+      int64_t is_cached = (hnd->flags & qtigralloc::PRIV_FLAGS_CACHED) ? 1 : 0;
       return put(&is_cached, sizeof(is_cached));
     }
     case SnapMetadataType::PIXEL_FORMAT_ALLOCATED: {
       // SnapPixelFormat keeps the HAL/QTI pixel format values; UBWC is reported by IS_UBWC.
       int32_t format = hnd->format;
       return put(&format, sizeof(format));
+    }
+    case SnapMetadataType::USAGE: {
+      uint64_t usage = hnd->usage;
+      return put(&usage, sizeof(usage));
+    }
+    case SnapMetadataType::LAYER_COUNT: {
+      uint64_t layer_count = hnd->layer_count;
+      return put(&layer_count, sizeof(layer_count));
+    }
+    case SnapMetadataType::BASE_ADDRESS: {
+      uint64_t base = hnd->base;
+      return put(&base, sizeof(base));
+    }
+    case SnapMetadataType::COMPRESSION: {
+      int64_t compression = (hnd->flags & (qtigralloc::PRIV_FLAGS_UBWC_ALIGNED |
+                                           qtigralloc::PRIV_FLAGS_UBWC_ALIGNED_PI))
+                                ? QTI_COMPRESSION_UBWC
+                                : COMPRESSION_NONE;
+      return put(&compression, sizeof(compression));
+    }
+    case SnapMetadataType::PLANE_LAYOUTS: {
+      std::vector<aidl::android::hardware::graphics::common::PlaneLayout> planes;
+      auto layout_error = gralloc::GetPlaneLayout(const_cast<private_handle_t *>(hnd), &planes);
+      if (layout_error != gralloc::Error::NONE || planes.empty() ||
+          planes.size() > QTI_MAX_NUM_PLANES) {
+        return -AIMAPPER_ERROR_UNSUPPORTED;
+      }
+      SnapBufferLayout layout = {};
+      for (size_t i = 0; i < planes.size(); i++) {
+        auto &src = planes[i];
+        auto &dst = layout.planes[i];
+        dst.offset_in_bytes = static_cast<int>(src.offsetInBytes);
+        dst.sample_increment_bits = static_cast<int>(src.sampleIncrementInBits);
+        dst.component_count =
+            static_cast<int>(std::min(src.components.size(), size_t{QTI_MAX_NUM_COMPONENTS}));
+        for (int j = 0; j < dst.component_count; j++) {
+          dst.components[j].type =
+              static_cast<SnapPlaneLayoutComponentType>(src.components[j].type.value);
+          dst.components[j].offset_in_bits = static_cast<int>(src.components[j].offsetInBits);
+          dst.components[j].size_in_bits = static_cast<int>(src.components[j].sizeInBits);
+        }
+        dst.horizontal_stride_in_bytes = static_cast<int>(src.strideInBytes);
+        dst.scanlines = src.strideInBytes ? static_cast<int>(src.totalSizeInBytes /
+                                                             src.strideInBytes)
+                                          : 0;
+        dst.size_in_bytes = static_cast<int>(src.totalSizeInBytes);
+        dst.horizontal_subsampling = static_cast<int>(src.horizontalSubsampling);
+        dst.vertical_subsampling = static_cast<int>(src.verticalSubsampling);
+      }
+      layout.plane_count = static_cast<int>(planes.size());
+      // SnapAlloc lists the UBWC metadata of an RGB buffer as a META plane after the pixel planes.
+      // The gralloc4 back-end only moves the pixel plane offset past the metadata.
+      if ((hnd->flags & qtigralloc::PRIV_FLAGS_UBWC_ALIGNED) &&
+          (gralloc::IsUncompressedRGBFormat(hnd->format) ||
+           gralloc::IsCompressedRGBFormat(hnd->format)) &&
+          planes.size() == 1 && planes[0].offsetInBytes > 0) {
+        auto &meta = layout.planes[1];
+        meta.offset_in_bytes = 0;
+        meta.component_count = 1;
+        meta.components[0].type = PLANE_LAYOUT_COMPONENT_TYPE_META;
+        meta.size_in_bytes = static_cast<int>(planes[0].offsetInBytes);
+        meta.horizontal_subsampling = 1;
+        meta.vertical_subsampling = 1;
+        layout.plane_count = 2;
+      }
+      layout.size_in_bytes = static_cast<int>(hnd->size);
+      layout.bpp = gralloc::GetBpp(hnd->format);
+      layout.aligned_width_in_bytes = layout.planes[0].horizontal_stride_in_bytes;
+      layout.aligned_height = hnd->height;
+      return put(&layout, sizeof(layout));
     }
     case SnapMetadataType::VT_TIMESTAMP:
     case SnapMetadataType::PP_PARAM_INTERLACED:
@@ -769,6 +840,7 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
     case SnapMetadataType::BUFFER_TYPE:
     case SnapMetadataType::CUSTOM_DIMENSIONS_STRIDE:
     case SnapMetadataType::CUSTOM_DIMENSIONS_HEIGHT:
+    case SnapMetadataType::STRIDE:
     case SnapMetadataType::RGB_DATA_ADDRESS: {
       hidl_vec<uint8_t> encoded;
       auto error = buf_mgr_->GetMetadata(const_cast<private_handle_t *>(hnd), metadataType,
