@@ -803,27 +803,57 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
           planes.size() > QTI_MAX_NUM_PLANES) {
         return -AIMAPPER_ERROR_UNSUPPORTED;
       }
+      // The gralloc4 plane layout has no scanlines, and the plane sizes are aligned to 4 KiB,
+      // so take the scanlines from the plane info that GetPlaneLayout() is built from.
+      gralloc::PlaneLayoutInfo plane_info[8] = {};
+      int plane_info_count = 0;
+      gralloc::BufferInfo buffer_info(hnd->unaligned_width, hnd->unaligned_height, hnd->format,
+                                      hnd->usage);
+      if (gralloc::IsYuvFormat(hnd->format)) {
+        gralloc::GetYUVPlaneInfo(buffer_info, hnd->format, hnd->width, hnd->height, hnd->flags,
+                                 &plane_info_count, plane_info, hnd);
+      } else {
+        gralloc::GetRGBPlaneInfo(buffer_info, hnd->format, hnd->width, hnd->height, hnd->flags,
+                                 &plane_info_count, plane_info);
+      }
       SnapBufferLayout layout = {};
       for (size_t i = 0; i < planes.size(); i++) {
         auto &src = planes[i];
         auto &dst = layout.planes[i];
+        bool is_meta = false;
+        for (auto &component : src.components) {
+          if (component.type.value == qtigralloc::PlaneLayoutComponentType_Meta.value) {
+            is_meta = true;
+          }
+        }
         dst.offset_in_bytes = static_cast<int>(src.offsetInBytes);
-        dst.sample_increment_bits = static_cast<int>(src.sampleIncrementInBits);
         dst.component_count =
             static_cast<int>(std::min(src.components.size(), size_t{QTI_MAX_NUM_COMPONENTS}));
         for (int j = 0; j < dst.component_count; j++) {
           dst.components[j].type =
               static_cast<SnapPlaneLayoutComponentType>(src.components[j].type.value);
-          dst.components[j].offset_in_bits = static_cast<int>(src.components[j].offsetInBits);
-          dst.components[j].size_in_bits = static_cast<int>(src.components[j].sizeInBits);
+          // SnapAlloc (UBWCPolicy) gives the components of a UBWC meta plane only a type.
+          if (!is_meta) {
+            dst.components[j].offset_in_bits = static_cast<int>(src.components[j].offsetInBits);
+            dst.components[j].size_in_bits = static_cast<int>(src.components[j].sizeInBits);
+          }
         }
         dst.horizontal_stride_in_bytes = static_cast<int>(src.strideInBytes);
-        dst.scanlines = src.strideInBytes ? static_cast<int>(src.totalSizeInBytes /
-                                                             src.strideInBytes)
-                                          : 0;
+        if (static_cast<int>(i) < plane_info_count &&
+            plane_info[i].offset == static_cast<uint32_t>(src.offsetInBytes)) {
+          dst.scanlines = plane_info[i].scanlines;
+        } else {
+          dst.scanlines = src.strideInBytes ? static_cast<int>(src.totalSizeInBytes /
+                                                               src.strideInBytes)
+                                            : 0;
+        }
         dst.size_in_bytes = static_cast<int>(src.totalSizeInBytes);
-        dst.horizontal_subsampling = static_cast<int>(src.horizontalSubsampling);
-        dst.vertical_subsampling = static_cast<int>(src.verticalSubsampling);
+        // SnapAlloc sets the sample increment and subsampling of the data planes only.
+        if (!is_meta) {
+          dst.sample_increment_bits = static_cast<int>(src.sampleIncrementInBits);
+          dst.horizontal_subsampling = static_cast<int>(src.horizontalSubsampling);
+          dst.vertical_subsampling = static_cast<int>(src.verticalSubsampling);
+        }
       }
       layout.plane_count = static_cast<int>(planes.size());
       // SnapAlloc lists the UBWC metadata of an RGB buffer as a META plane after the pixel planes.
@@ -844,7 +874,8 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
       layout.size_in_bytes = static_cast<int>(hnd->size);
       layout.bpp = gralloc::GetBpp(hnd->format);
       layout.aligned_width_in_bytes = layout.planes[0].horizontal_stride_in_bytes;
-      layout.aligned_height = hnd->height;
+      // SnapAlloc reports the scanlines of the first plane as the aligned height.
+      layout.aligned_height = layout.planes[0].scanlines ? layout.planes[0].scanlines : hnd->height;
       return put(&layout, sizeof(layout));
     }
     case SnapMetadataType::VT_TIMESTAMP:
