@@ -277,6 +277,8 @@ Error GetColorSpaceFromColorMetaData(ColorMetaData color_metadata, uint32_t *col
 Error GetMetaDataByReference(void *buffer, int64_t type, void **out);
 Error GetMetaDataValue(void *buffer, int64_t type, void *in);
 Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out);
+// Whether a settable metadata type has been set on the buffer (metadata region set flags).
+bool getGralloc4Array(MetaData_t *metadata, int64_t paramType);
 Error ColorMetadataToDataspace(ColorMetaData color_metadata,
                                aidl::android::hardware::graphics::common::Dataspace *dataspace);
 Error GetPlaneLayout(private_handle_t *handle,

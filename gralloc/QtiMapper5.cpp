@@ -923,6 +923,59 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
       }
       return put(&layout, sizeof(layout));
     }
+    case SnapMetadataType::BUFFER_ID: {
+      // SnapAlloc returns the allocator-assigned id carried in the handle; so does gralloc4.
+      uint64_t id = hnd->id;
+      return put(&id, sizeof(id));
+    }
+    case SnapMetadataType::GRAPHICS_METADATA: {
+      // SnapAlloc returns the whole stored structure (size and Adreno layout blob), which the
+      // allocator sets from AdrenoInitMemoryLayout() for buffers sized by Adreno. The gralloc4
+      // encoder drops the size field, so read the structure from the metadata region.
+      // The Kalama allocator sets it only when Adreno computes the buffer size
+      // (CanUseAdrenoForSize). The Adreno Vulkan driver fetches it without checking the
+      // metadata state and validates the blob signature; an unset (zero) blob fails the import
+      // ("Metadata has bad signature 0"). UNSUPPORTED makes it derive the layout itself.
+      static_assert(sizeof(GraphicsMetadata) == sizeof(SnapGraphicsMetadata),
+                    "GraphicsMetadata layout differs from SnapAlloc");
+      if (!hnd->base_metadata) {
+        return -AIMAPPER_ERROR_BAD_BUFFER;
+      }
+      if (!gralloc::getGralloc4Array(reinterpret_cast<MetaData_t *>(hnd->base_metadata),
+                                     QTI_GRAPHICS_METADATA)) {
+        return -AIMAPPER_ERROR_UNSUPPORTED;
+      }
+      void *graphics_metadata = nullptr;
+      if (gralloc::GetMetaDataByReference(const_cast<private_handle_t *>(hnd),
+                                          QTI_GRAPHICS_METADATA, &graphics_metadata) !=
+              gralloc::Error::NONE ||
+          !graphics_metadata) {
+        return -AIMAPPER_ERROR_BAD_VALUE;
+      }
+      return put(graphics_metadata, sizeof(GraphicsMetadata));
+    }
+    case SnapMetadataType::DATASPACE: {
+      // SnapAlloc stores the dataspace as color primaries, range and transfer. The Kalama
+      // gralloc keeps them in the color metadata, from which it also derives the standard
+      // DATASPACE once that has been set (UNKNOWN before). The QTI enum values are identical.
+      static_assert(sizeof(SnapDataspace) == 3 * sizeof(int32_t), "SnapDataspace layout changed");
+      if (!hnd->base_metadata) {
+        return -AIMAPPER_ERROR_BAD_BUFFER;
+      }
+      auto metadata = reinterpret_cast<MetaData_t *>(hnd->base_metadata);
+      if (!metadata->isStandardMetadataSet[GET_STANDARD_METADATA_STATUS_INDEX(
+              static_cast<int64_t>(SnapMetadataType::DATASPACE))]) {
+        return -AIMAPPER_ERROR_UNSUPPORTED;
+      }
+      SnapDataspace dataspace = {};
+      dataspace.colorPrimaries = static_cast<vendor_qti_hardware_display_common_QtiColorPrimaries>(
+          metadata->color.colorPrimaries);
+      dataspace.range =
+          static_cast<vendor_qti_hardware_display_common_QtiColorRange>(metadata->color.range);
+      dataspace.transfer =
+          static_cast<vendor_qti_hardware_display_common_QtiGammaTransfer>(metadata->color.transfer);
+      return put(&dataspace, sizeof(dataspace));
+    }
     case SnapMetadataType::VT_TIMESTAMP:
     case SnapMetadataType::PP_PARAM_INTERLACED:
     case SnapMetadataType::VIDEO_PERF_MODE:
