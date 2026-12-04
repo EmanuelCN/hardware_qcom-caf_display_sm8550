@@ -397,7 +397,14 @@ Error BufferManager::ImportHandleLocked(private_handle_t *hnd) {
     return Error::BAD_BUFFER;
   }
 
+  int32_t requested_format = 0;
+  bool has_requested_format = GetRequestedFormatRecord(hnd, &requested_format) == 0;
+
   RegisterHandleLocked(hnd, ion_handle, ion_handle_meta);
+  if (auto buffer = GetBufferFromHandleLocked(hnd)) {
+    buffer->has_requested_format = has_requested_format;
+    buffer->requested_format = requested_format;
+  }
   allocated_ += hnd->size;
   if (allocated_ >= kAllocThreshold) {
     kAllocThreshold += kMemoryOffset;
@@ -677,8 +684,9 @@ Error BufferManager::AllocateBuffer(const BufferDescriptor &descriptor, buffer_h
   // Allocate memory for MetaData
   AllocData e_data;
   uint64_t custom_content_md_reserved_size = GetCustomContentMetadataSize(format, usage);
-  e_data.size = static_cast<unsigned int>(GetMetaDataSize(descriptor.GetReservedSize(),
-                                                          custom_content_md_reserved_size));
+  // The allocation also holds the requested format record behind the mapped regions
+  e_data.size = static_cast<unsigned int>(GetMetaDataAllocationSize(
+      descriptor.GetReservedSize(), custom_content_md_reserved_size));
   e_data.handle = data.handle;
   e_data.align = page_size;
 
@@ -747,11 +755,22 @@ Error BufferManager::AllocateBuffer(const BufferDescriptor &descriptor, buffer_h
   metadata->heapName[heap_name_length] = '\0';
 #endif
 
+  // Record the descriptor's format before GetImplDefinedFormat() resolved it
+  int32_t requested_format = static_cast<int32_t>(descriptor.GetFormat());
+  bool has_requested_format = SetRequestedFormatRecord(hnd, requested_format) == 0;
+  if (!has_requested_format) {
+    ALOGW("Failed to record the requested format of buffer id: %" PRIu64, hnd->id);
+  }
+
   UnmapAndReset(hnd);
 
   *handle = hnd;
 
   RegisterHandleLocked(hnd, data.ion_handle, e_data.ion_handle);
+  if (auto buffer = GetBufferFromHandleLocked(hnd)) {
+    buffer->has_requested_format = has_requested_format;
+    buffer->requested_format = requested_format;
+  }
   ALOGD_IF(enable_logs,
            "Allocated buffer info: handle id:%" PRIu64
            " wxh:%dx%d uwxuh:%dx%d size: %d fd:%d fd_meta:%d flags:0x%x "
@@ -946,6 +965,30 @@ int BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_va
     return out.size();
   }
   return -(static_cast<int>(error));
+}
+
+int BufferManager::GetRequestedPixelFormat(private_handle_t *handle, void *outData,
+                                           size_t outDataSize) {
+  std::lock_guard<std::mutex> lock(buffer_lock_);
+  if (!handle) {
+    return -static_cast<int>(Error::BAD_BUFFER);
+  }
+  auto buf = GetBufferFromHandleLocked(handle);
+  if (buf == nullptr) {
+    return -static_cast<int>(Error::BAD_BUFFER);
+  }
+  if (!buf->has_requested_format) {
+    return -static_cast<int>(Error::UNSUPPORTED);
+  }
+  hidl_vec<uint8_t> out;
+  if (android::gralloc4::encodePixelFormatRequested(
+          static_cast<PixelFormat>(buf->requested_format), &out) != android::NO_ERROR) {
+    return -static_cast<int>(Error::BAD_VALUE);
+  }
+  if (outData != nullptr && out.size() <= outDataSize) {
+    memcpy(outData, out.data(), out.size());
+  }
+  return static_cast<int>(out.size());
 }
 
 Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_value,

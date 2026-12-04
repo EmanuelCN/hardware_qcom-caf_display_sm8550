@@ -271,6 +271,15 @@ bool CanAllocateZSLForSecureCamera();
 
 uint64_t GetCustomContentMetadataSize(int format, uint64_t usage);
 uint64_t GetMetaDataSize(uint64_t reserved_region_size, uint64_t custom_content_md_region_size = 0);
+// Size of the metadata allocation: the mapped regions plus the allocator-owned requested format
+// record behind them. Mappings keep using GetMetaDataSize().
+uint64_t GetMetaDataAllocationSize(uint64_t reserved_region_size,
+                                   uint64_t custom_content_md_region_size);
+// Store the pixel format the allocation descriptor asked for, before GetImplDefinedFormat()
+// resolved it, in the requested format record. Allocator only.
+int SetRequestedFormatRecord(private_handle_t *handle, int32_t requested_format);
+// Read the requested format record. Returns -ENOENT if the metadata buffer has no valid record.
+int GetRequestedFormatRecord(private_handle_t *handle, int32_t *requested_format);
 void UnmapAndReset(private_handle_t *handle);
 int ValidateAndMap(private_handle_t *handle);
 Error GetColorSpaceFromColorMetaData(ColorMetaData color_metadata, uint32_t *color_space);

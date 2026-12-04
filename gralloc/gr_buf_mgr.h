@@ -57,6 +57,9 @@ class BufferManager {
   Error GetMetadata(private_handle_t *handle, int64_t metadatatype_value, hidl_vec<uint8_t> *out);
   int GetMetadata(private_handle_t *handle, int64_t metadatatype_value, void *outData,
                   size_t outDataSize);
+  // PIXEL_FORMAT_REQUESTED as the allocation descriptor asked for it, gralloc4-encoded.
+  // Returns -UNSUPPORTED if the buffer carries no requested format record.
+  int GetRequestedPixelFormat(private_handle_t *handle, void *outData, size_t outDataSize);
   Error SetMetadata(private_handle_t *handle, int64_t metadatatype_value, hidl_vec<uint8_t> in);
   Error SetMetadata(private_handle_t *handle, int64_t metadatatype_value, const void *metadata,
                     size_t metadataSize);
@@ -106,6 +109,9 @@ class BufferManager {
     void *reserved_region_ptr = nullptr;
     uint64_t custom_content_md_size = 0;
     void *custom_content_md_region_ptr = nullptr;
+    // Format of the allocation descriptor, from the allocator's requested format record
+    bool has_requested_format = false;
+    int32_t requested_format = 0;
   };
 
   Error FreeBuffer(std::shared_ptr<Buffer> buf);

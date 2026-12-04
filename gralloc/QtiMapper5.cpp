@@ -1020,6 +1020,19 @@ int32_t QtiMapper5Legacy::getStandardMetadata(buffer_handle_t _Nonnull bufferHan
                                               size_t outDataSize) {
   ALOGD_IF(enable_logs, "%s: Buffer: %p MetadataType(standard): %ld ExpectedSize: %ld",
            __FUNCTION__, bufferHandle, standardType, outDataSize);
+  // The private handle only holds the resolved format; report the descriptor's format from the
+  // allocator's requested format record (libui's Gralloc5 validates buffers against it). The
+  // gralloc4 back-end answers buffers without a record as before.
+  if (standardType == static_cast<int64_t>(StandardMetadataType::PIXEL_FORMAT_REQUESTED) &&
+      bufferHandle && buf_mgr_) {
+    int ret = buf_mgr_->GetRequestedPixelFormat(
+        const_cast<private_handle_t *>(QTI_HANDLE_CONST(bufferHandle)), outData, outDataSize);
+    if (ret != -AIMAPPER_ERROR_UNSUPPORTED) {
+      return ret;
+    }
+    ALOGW_IF(enable_logs, "%s: Buffer %p has no requested format record", __FUNCTION__,
+             bufferHandle);
+  }
   return (GetMetadataPrivate(bufferHandle, standardType, outData, outDataSize, true));
 }
 

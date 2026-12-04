@@ -39,6 +39,10 @@
 #include <drm/drm_fourcc.h>
 
 #include <sys/mman.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cinttypes>
+#include <cstring>
 #include <cutils/properties.h>
 #include <algorithm>
 #include <string>
@@ -2386,6 +2390,113 @@ uint64_t GetMetaDataSize(uint64_t reserved_region_size, uint64_t custom_content_
 #endif
   return static_cast<uint64_t>(ROUND_UP_PAGESIZE(sizeof(MetaData_t) + reserved_region_size +
                                                  custom_content_md_region_size));
+}
+
+/*
+ * PIXEL_FORMAT_REQUESTED must report the format of the allocation descriptor, but the allocator
+ * resolves IMPLEMENTATION_DEFINED and YCbCr_420_888 with GetImplDefinedFormat() before it creates
+ * the private_handle_t, which then only holds the resolved format. Keep the requested format in
+ * an allocator-owned record placed behind the reserved and custom content regions of the shared
+ * metadata buffer, so it travels with the buffer to every importing process. MetaData_t, the
+ * reserved region, the custom content region and private_handle_t keep their layout and sizes;
+ * libqdMetaData maps only MetaData_t and the reserved region. The record is 16-byte aligned so
+ * that it never crosses a page boundary.
+ */
+namespace {
+struct RequestedFormatRecord {
+  uint32_t magic;
+  int32_t format;
+  uint32_t check;
+  uint32_t reserved;
+};
+static_assert(sizeof(RequestedFormatRecord) == 16, "RequestedFormatRecord must stay 16 bytes");
+constexpr uint32_t kRequestedFormatMagic = 0x51524652;  // "RFRQ"
+constexpr uint64_t kRequestedFormatRecordAlign = 16;
+
+uint64_t GetRequestedFormatRecordOffset(uint64_t reserved_region_size,
+                                        uint64_t custom_content_md_region_size) {
+#ifndef METADATA_V2
+  reserved_region_size = 0;
+#endif
+  uint64_t end = sizeof(MetaData_t) + reserved_region_size + custom_content_md_region_size;
+  return (end + kRequestedFormatRecordAlign - 1) & ~(kRequestedFormatRecordAlign - 1);
+}
+
+uint32_t RequestedFormatCheck(int32_t format) {
+  return ~(kRequestedFormatMagic ^ static_cast<uint32_t>(format));
+}
+
+int AccessRequestedFormatRecord(private_handle_t *handle, bool write, int32_t *format) {
+  if (!format || private_handle_t::validate(handle) || handle->fd_metadata < 0) {
+    return -EINVAL;
+  }
+  uint64_t reserved_region_size = handle->reserved_size;
+#ifndef METADATA_V2
+  reserved_region_size = 0;
+#endif
+  uint64_t offset = GetRequestedFormatRecordOffset(reserved_region_size,
+                                                   handle->custom_content_md_reserved_size);
+  off_t fd_size = lseek(handle->fd_metadata, 0, SEEK_END);
+  if (fd_size < 0 || static_cast<uint64_t>(fd_size) < offset + sizeof(RequestedFormatRecord)) {
+    return -ENOENT;
+  }
+
+  // Every metadata mapping covers MetaData_t and the reserved region; map the record's page
+  // separately when it lies behind them.
+  uint64_t always_mapped = ROUND_UP_PAGESIZE(sizeof(MetaData_t) + reserved_region_size);
+  RequestedFormatRecord *record = nullptr;
+  void *page = nullptr;
+  size_t page_size = 0;
+  if (handle->base_metadata && offset + sizeof(RequestedFormatRecord) <= always_mapped) {
+    record = reinterpret_cast<RequestedFormatRecord *>(handle->base_metadata + offset);
+  } else {
+    page_size = static_cast<size_t>(getpagesize());
+    uint64_t page_offset = offset & ~(static_cast<uint64_t>(page_size) - 1);
+    page = mmap(nullptr, page_size, write ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED,
+                handle->fd_metadata, static_cast<off_t>(page_offset));
+    if (page == MAP_FAILED) {
+      int err = errno;
+      ALOGE("%s: mmap of the requested format record failed - fd: %d offset: %" PRIu64 " err: %s",
+            __func__, handle->fd_metadata, page_offset, strerror(err));
+      return -err;
+    }
+    record = reinterpret_cast<RequestedFormatRecord *>(static_cast<char *>(page) +
+                                                       (offset - page_offset));
+  }
+
+  int ret = 0;
+  if (write) {
+    record->magic = kRequestedFormatMagic;
+    record->format = *format;
+    record->check = RequestedFormatCheck(*format);
+    record->reserved = 0;
+  } else if (record->magic != kRequestedFormatMagic ||
+             record->check != RequestedFormatCheck(record->format)) {
+    ret = -ENOENT;
+  } else {
+    *format = record->format;
+  }
+
+  if (page) {
+    munmap(page, page_size);
+  }
+  return ret;
+}
+}  // namespace
+
+uint64_t GetMetaDataAllocationSize(uint64_t reserved_region_size,
+                                   uint64_t custom_content_md_region_size) {
+  return static_cast<uint64_t>(ROUND_UP_PAGESIZE(
+      GetRequestedFormatRecordOffset(reserved_region_size, custom_content_md_region_size) +
+      sizeof(RequestedFormatRecord)));
+}
+
+int SetRequestedFormatRecord(private_handle_t *handle, int32_t requested_format) {
+  return AccessRequestedFormatRecord(handle, true, &requested_format);
+}
+
+int GetRequestedFormatRecord(private_handle_t *handle, int32_t *requested_format) {
+  return AccessRequestedFormatRecord(handle, false, requested_format);
 }
 
 void UnmapAndReset(private_handle_t *handle) {
