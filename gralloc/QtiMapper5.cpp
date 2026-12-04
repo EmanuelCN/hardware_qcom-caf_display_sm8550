@@ -830,8 +830,12 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
         dst.component_count =
             static_cast<int>(std::min(src.components.size(), size_t{QTI_MAX_NUM_COMPONENTS}));
         for (int j = 0; j < dst.component_count; j++) {
+          // gralloc4 tags meta planes with the QTI vendor component type, SnapAlloc with its own
+          // PLANE_LAYOUT_COMPONENT_TYPE_META. The other types have the same values in both.
           dst.components[j].type =
-              static_cast<SnapPlaneLayoutComponentType>(src.components[j].type.value);
+              (src.components[j].type.value == qtigralloc::PlaneLayoutComponentType_Meta.value)
+                  ? PLANE_LAYOUT_COMPONENT_TYPE_META
+                  : static_cast<SnapPlaneLayoutComponentType>(src.components[j].type.value);
           // SnapAlloc (UBWCPolicy) gives the components of a UBWC meta plane only a type.
           if (!is_meta) {
             dst.components[j].offset_in_bits = static_cast<int>(src.components[j].offsetInBits);
@@ -873,9 +877,50 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
       }
       layout.size_in_bytes = static_cast<int>(hnd->size);
       layout.bpp = gralloc::GetBpp(hnd->format);
+      if (layout.bpp < 0 && gralloc::IsYuvFormat(hnd->format)) {
+        // SnapAlloc reports bits_per_pixel / 8 of its format data (formats.json) for YUV.
+        switch (hnd->format) {
+          case HAL_PIXEL_FORMAT_YCbCr_420_P010:
+          case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
+          case HAL_PIXEL_FORMAT_YCbCr_420_P010_VENUS:
+            layout.bpp = 3;
+            break;
+          case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+            layout.bpp = 4;
+            break;
+          case HAL_PIXEL_FORMAT_YCbCr_422_SP:
+          case HAL_PIXEL_FORMAT_YCrCb_422_SP:
+          case HAL_PIXEL_FORMAT_YCbCr_422_I:
+          case HAL_PIXEL_FORMAT_YCrCb_422_I:
+            layout.bpp = 2;
+            break;
+          default:
+            layout.bpp = 1;
+            break;
+        }
+      }
       layout.aligned_width_in_bytes = layout.planes[0].horizontal_stride_in_bytes;
       // SnapAlloc reports the scanlines of the first plane as the aligned height.
       layout.aligned_height = layout.planes[0].scanlines ? layout.planes[0].scanlines : hnd->height;
+      if (enable_logs && outData) {
+        ALOGD("PLANE_LAYOUTS id %" PRIu64 " fmt 0x%x %dx%d (unaligned %dx%d) flags 0x%x usage 0x%" PRIx64
+              " size %u: planes %d bpp %d aligned_w_bytes %d aligned_h %d",
+              hnd->id, hnd->format, hnd->width, hnd->height, hnd->unaligned_width,
+              hnd->unaligned_height, hnd->flags, hnd->usage, hnd->size, layout.plane_count,
+              layout.bpp, layout.aligned_width_in_bytes, layout.aligned_height);
+        for (int i = 0; i < layout.plane_count; i++) {
+          auto &pl = layout.planes[i];
+          ALOGD("PLANE_LAYOUTS id %" PRIu64 " plane %d: comps %d [%d %d %d] off %d stride %d "
+                "scan %d (size/stride %d) size %d inc %d sub %dx%d",
+                hnd->id, i, pl.component_count, pl.components[0].type,
+                pl.component_count > 1 ? pl.components[1].type : -1,
+                pl.component_count > 2 ? pl.components[2].type : -1, pl.offset_in_bytes,
+                pl.horizontal_stride_in_bytes, pl.scanlines,
+                pl.horizontal_stride_in_bytes ? pl.size_in_bytes / pl.horizontal_stride_in_bytes : 0,
+                pl.size_in_bytes, pl.sample_increment_bits, pl.horizontal_subsampling,
+                pl.vertical_subsampling);
+        }
+      }
       return put(&layout, sizeof(layout));
     }
     case SnapMetadataType::VT_TIMESTAMP:
