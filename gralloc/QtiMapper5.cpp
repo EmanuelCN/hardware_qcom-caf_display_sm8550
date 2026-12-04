@@ -753,8 +753,28 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
       return put(&is_cached, sizeof(is_cached));
     }
     case SnapMetadataType::PIXEL_FORMAT_ALLOCATED: {
-      // SnapPixelFormat keeps the HAL/QTI pixel format values; UBWC is reported by IS_UBWC.
+      // SnapPixelFormat keeps the HAL/QTI values of the linear formats, but it has no explicit
+      // UBWC formats: SnapAlloc reports the linear format and sets IS_UBWC. Translate the
+      // explicit UBWC formats as GrallocSnapHelper's snap_to_gralloc_ubwc_format_ and
+      // snap_to_flat_ubwc_format_ do, or Adreno samples UBWC YUV buffers (camera preview
+      // textures) as an unknown format.
       int32_t format = hnd->format;
+      switch (format) {
+        case HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC:
+          format = static_cast<int32_t>(SnapPixelFormat::YCbCr_420_SP_VENUS);
+          break;
+        case HAL_PIXEL_FORMAT_YCbCr_420_SP_4R_UBWC:
+          format = static_cast<int32_t>(SnapPixelFormat::YCbCr_420_SP);
+          break;
+        case HAL_PIXEL_FORMAT_YCbCr_420_TP10_UBWC:
+          format = static_cast<int32_t>(SnapPixelFormat::TP10);
+          break;
+        case HAL_PIXEL_FORMAT_YCbCr_420_P010_UBWC:
+          format = static_cast<int32_t>(SnapPixelFormat::YCBCR_P010);
+          break;
+        default:
+          break;
+      }
       return put(&format, sizeof(format));
     }
     case SnapMetadataType::USAGE: {
