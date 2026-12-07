@@ -813,8 +813,9 @@ int32_t QtiMapper5Legacy::GetVendorMetadataRaw(buffer_handle_t _Nonnull bufferHa
         gralloc::GetYUVPlaneInfo(buffer_info, hnd->format, hnd->width, hnd->height, hnd->flags,
                                  &plane_info_count, plane_info, hnd);
       } else {
-        gralloc::GetRGBPlaneInfo(buffer_info, hnd->format, hnd->width, hnd->height, hnd->flags,
-                                 &plane_info_count, plane_info);
+        if (gralloc::GetRGBPlaneInfo(*hnd, &plane_info_count, plane_info) != gralloc::Error::NONE) {
+          return -AIMAPPER_ERROR_UNSUPPORTED;
+        }
       }
       SnapBufferLayout layout = {};
       for (size_t i = 0; i < planes.size(); i++) {

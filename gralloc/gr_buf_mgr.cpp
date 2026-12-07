@@ -1128,7 +1128,10 @@ Error BufferManager::GetMetadata(private_handle_t *handle, int64_t metadatatype_
       break;
     case (int64_t)StandardMetadataType::PLANE_LAYOUTS: {
       std::vector<PlaneLayout> plane_layouts;
-      GetPlaneLayout(handle, &plane_layouts);
+      const auto error = GetPlaneLayout(handle, &plane_layouts);
+      if (error != Error::NONE) {
+        return error;
+      }
       android::gralloc4::encodePlaneLayouts(plane_layouts, out);
       break;
     }

@@ -45,6 +45,7 @@
 #include <cstring>
 #include <cutils/properties.h>
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -2190,15 +2191,20 @@ bool HasAlphaComponent(int32_t format) {
   }
 }
 
+static PlaneComponent GetRGBPlaneComponents(int32_t format) {
+  auto components = static_cast<PlaneComponent>(PLANE_COMPONENT_R | PLANE_COMPONENT_G |
+                                                PLANE_COMPONENT_B);
+  if (HasAlphaComponent(format)) {
+    components = static_cast<PlaneComponent>(components | PLANE_COMPONENT_A);
+  }
+  return components;
+}
+
 void GetRGBPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32_t height,
                      int32_t /* flags */, int *plane_count, PlaneLayoutInfo *plane_info) {
   uint64_t usage = info.usage;
   *plane_count = 1;
-  plane_info->component =
-      (PlaneComponent)(PLANE_COMPONENT_R | PLANE_COMPONENT_G | PLANE_COMPONENT_B);
-  if (HasAlphaComponent(format)) {
-    plane_info->component = (PlaneComponent)(plane_info->component | PLANE_COMPONENT_A);
-  }
+  plane_info->component = GetRGBPlaneComponents(format);
   GetBufferSizeAndDimensions(info, &(plane_info->size), (unsigned int *)&width,
                              (unsigned int *)&height);
   plane_info->step = GetBpp(format);
@@ -2210,6 +2216,47 @@ void GetRGBPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int3
   plane_info->scanlines = height;
 }
 
+Error GetRGBPlaneInfo(const private_handle_t &handle, int *plane_count,
+                      PlaneLayoutInfo *plane_info) {
+  if (IsCompressedRGBFormat(handle.format) || IsUBwcPEnabled(handle.format, handle.usage)) {
+    BufferInfo info(handle.unaligned_width, handle.unaligned_height, handle.format, handle.usage);
+    GetRGBPlaneInfo(info, handle.format, handle.width, handle.height, handle.flags, plane_count,
+                    plane_info);
+    return Error::NONE;
+  }
+
+  const int32_t bpp = GetBppForUncompressedRGB(handle.format);
+  if (bpp <= 0 || !handle.layer_count || handle.width <= 0 || handle.height <= 0) {
+    return Error::BAD_BUFFER;
+  }
+
+  const uint32_t layer_size = handle.size / handle.layer_count;
+  const uint64_t stride = static_cast<uint64_t>(handle.width) * bpp;
+  uint32_t offset = 0;
+  // Report the existing allocation even if the importer has a different UBWC policy.
+  if (handle.flags & qtigralloc::PRIV_FLAGS_UBWC_ALIGNED) {
+    offset = GetRgbUBwcMetaBufferSize(handle.unaligned_width, handle.unaligned_height, bpp);
+    if (!offset) {
+      return Error::BAD_BUFFER;
+    }
+  }
+  if (offset >= layer_size || stride > std::numeric_limits<int32_t>::max()) {
+    return Error::BAD_BUFFER;
+  }
+
+  *plane_count = 1;
+  plane_info->component = GetRGBPlaneComponents(handle.format);
+  plane_info->offset = offset;
+  plane_info->step = bpp;
+  plane_info->h_subsampling = 0;
+  plane_info->v_subsampling = 0;
+  plane_info->stride = handle.width;
+  plane_info->stride_bytes = static_cast<int32_t>(stride);
+  plane_info->scanlines = handle.height;
+  plane_info->size = layer_size - offset;
+  return Error::NONE;
+}
+
 // TODO(user): tile vs ubwc -- may need to find a diff way to differentiate
 void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
                   uint64_t *drm_format_modifier) {
@@ -2217,6 +2264,8 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
   switch (format) {
     case static_cast<uint32_t>(PixelFormat::RGBA_8888):
       *drm_format = DRM_FORMAT_ABGR8888;
+      if (compressed)
+        *drm_format_modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED;
       break;
     case HAL_PIXEL_FORMAT_RGBA_5551:
       *drm_format = DRM_FORMAT_ABGR1555;
@@ -2341,6 +2390,8 @@ void GetDRMFormat(uint32_t format, uint32_t flags, uint32_t *drm_format,
       break;
     case static_cast<uint32_t>(PixelFormat::RGBA_FP16):
       *drm_format = DRM_FORMAT_ABGR16161616F;
+      if (compressed)
+        *drm_format_modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED;
       break;
     case HAL_PIXEL_FORMAT_R_8:
     case static_cast<uint32_t>(aidl::android::hardware::graphics::common::PixelFormat::R_8):
@@ -3172,8 +3223,10 @@ Error GetPlaneLayout(private_handle_t *handle,
                              &plane_count, plane_layout, handle);
   } else if (gralloc::IsUncompressedRGBFormat(handle->format) ||
              gralloc::IsCompressedRGBFormat(handle->format)) {
-    gralloc::GetRGBPlaneInfo(info, handle->format, handle->width, handle->height, handle->flags,
-                             &plane_count, plane_layout);
+    const auto error = gralloc::GetRGBPlaneInfo(*handle, &plane_count, plane_layout);
+    if (error != Error::NONE) {
+      return error;
+    }
   } else {
     return Error::BAD_BUFFER;
   }
@@ -3622,7 +3675,7 @@ Error GetMetaDataInternal(void *buffer, int64_t type, void *in, void **out) {
     case (int64_t)StandardMetadataType::PLANE_LAYOUTS:
       if (copy) {
         std::vector<PlaneLayout> *plane_layouts = reinterpret_cast<std::vector<PlaneLayout> *>(in);
-        GetPlaneLayout(handle, plane_layouts);
+        ret = GetPlaneLayout(handle, plane_layouts);
       }
       break;
 #ifdef QTI_BUFFER_PERMISSION

@@ -219,6 +219,8 @@ int GetYUVPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32
                     const private_handle_t *hnd = nullptr, struct android_ycbcr *ycbcr = nullptr);
 void GetRGBPlaneInfo(const BufferInfo &info, int32_t format, int32_t width, int32_t height,
                      int32_t flags, int *plane_count, PlaneLayoutInfo *plane_info);
+Error GetRGBPlaneInfo(const private_handle_t &handle, int *plane_count,
+                      PlaneLayoutInfo *plane_info);
 unsigned int GetRgbMetaSize(int format, uint32_t width, uint32_t height, uint64_t usage);
 void GetYuvSubSamplingFactor(int32_t format, int *h_subsampling, int *v_subsampling);
 void CopyPlaneLayoutInfotoAndroidYcbcr(uint64_t base, int plane_count, PlaneLayoutInfo *plane_info,
