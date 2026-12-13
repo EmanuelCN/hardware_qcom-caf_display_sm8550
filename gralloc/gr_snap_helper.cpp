@@ -3011,6 +3011,23 @@ SnapError GrallocSnapHelper::GetSnapFormat(int hal_format, uint64_t usage,
   return SnapError::NONE;
 }
 
+// Legacy clients can set extra bits in the CPU fields (e.g. 0x66 from Sony's camera).
+// Preserve OFTEN and map other nonzero fields to at least RARELY.
+static SnapUsage GetSnapCpuUsage(uint64_t usage) {
+  SnapUsage cpu_usage = SnapUsage::CPU_READ_NEVER;
+  if (usage & SnapUsage::CPU_READ_MASK) {
+    cpu_usage |= (usage & SnapUsage::CPU_READ_OFTEN) == SnapUsage::CPU_READ_OFTEN
+                     ? SnapUsage::CPU_READ_OFTEN
+                     : SnapUsage::CPU_READ_RARELY;
+  }
+  if (usage & SnapUsage::CPU_WRITE_MASK) {
+    cpu_usage |= (usage & SnapUsage::CPU_WRITE_OFTEN) == SnapUsage::CPU_WRITE_OFTEN
+                     ? SnapUsage::CPU_WRITE_OFTEN
+                     : SnapUsage::CPU_WRITE_RARELY;
+  }
+  return cpu_usage;
+}
+
 SnapUsage GrallocSnapHelper::GetSnapUsage(uint64_t usage, int hal_format) {
   SnapUsage snap_usage = CPU_READ_NEVER;
 
@@ -3019,16 +3036,7 @@ SnapUsage GrallocSnapHelper::GetSnapUsage(uint64_t usage, int hal_format) {
     // If explicit UBWC format, do not set CPU flags
     // TODO: revisit this once explicit UBWC formats deprecated
   } else {
-    uint64_t cpu_read_usage = static_cast<uint64_t>(usage & SnapUsage::CPU_READ_MASK);
-    uint64_t cpu_write_usage = static_cast<uint64_t>(usage & SnapUsage::CPU_WRITE_MASK);
-
-    if (cpu_read_usage != 0 || cpu_write_usage != 0) {
-      for (auto entry : cpu_gralloc_to_snap_usage_) {
-        if (cpu_read_usage == entry.first || cpu_write_usage == entry.first) {
-          snap_usage |= entry.second;
-        }
-      }
-    }
+    snap_usage = GetSnapCpuUsage(usage);
   }
   for (auto entry : gralloc_to_snap_usage_) {
     // If bit is set in gralloc usage, set equivalent bit in snap usage
@@ -7177,16 +7185,7 @@ SnapUsage GrallocSnapHelperLegacy::GetSnapUsage(uint64_t usage, int hal_format) 
     // If explicit UBWC format, do not set CPU flags
     // TODO: revisit this once explicit UBWC formats deprecated
   } else {
-    uint64_t cpu_read_usage = static_cast<uint64_t>(usage & SnapUsage::CPU_READ_MASK);
-    uint64_t cpu_write_usage = static_cast<uint64_t>(usage & SnapUsage::CPU_WRITE_MASK);
-
-    if (cpu_read_usage != 0 || cpu_write_usage != 0) {
-      for (auto entry : cpu_gralloc_to_snap_usage_) {
-        if (cpu_read_usage == entry.first || cpu_write_usage == entry.first) {
-          snap_usage |= entry.second;
-        }
-      }
-    }
+    snap_usage = GetSnapCpuUsage(usage);
   }
   for (auto entry : gralloc_to_snap_usage_) {
     // If bit is set in gralloc usage, set equivalent bit in snap usage
