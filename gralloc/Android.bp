@@ -221,6 +221,11 @@ cc_library_shared {
         "QtiMapper4.cpp",
         "QtiMapperExtensions.cpp",
     ],
+    // Stock Kalama CamX and SDM blobs still look up the HIDL IMapper 4.0 / IQtiMapper 4.0.
+    vintf_fragments: select(soong_config_variable("ANDROID", "target_board_platform"), {
+        "kalama": ["android.hardware.graphics.mapper-impl-qti-display.xml"],
+        default: [],
+    }),
 }
 
 soong_config_module_type {
@@ -330,20 +335,37 @@ cc_binary {
         "libgralloc.qti",
         "libutilscallstack",
         "libvndksupport",
-    ],
+    ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
+        // Stock Kalama CamX and SDM clients still use HIDL IAllocator 4.0 / IQtiAllocator 4.0.
+        "kalama": [
+            "android.hardware.graphics.allocator@4.0",
+            "vendor.qti.hardware.display.allocator@4.0",
+        ],
+        default: [],
+    }),
     static_libs: [
         "libaidlcommonsupport",
     ],
     cflags: [
         "-DLOG_TAG=\"qdgralloc\"",
         "-D__QTI_DISPLAY_GRALLOC__",
-    ],
+    ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
+        "kalama": ["-DQTI_ALLOCATOR_HIDL"],
+        default: [],
+    }),
     srcs: [
         "QtiAllocatorAIDL.cpp",
         "service.cpp",
-    ],
+    ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
+        "kalama": ["QtiAllocator.cpp"],
+        default: [],
+    }),
     init_rc: ["vendor.qti.hardware.display.allocator-service.rc"],
-    vintf_fragments: ["vendor.qti.hardware.display.allocator-service.xml"],
+    vintf_fragments: ["vendor.qti.hardware.display.allocator-service.xml"] +
+        select(soong_config_variable("ANDROID", "target_board_platform"), {
+            "kalama": ["vendor.qti.hardware.display.allocator-service-hidl.xml"],
+            default: [],
+        }),
 }
 
 cc_fuzz {
