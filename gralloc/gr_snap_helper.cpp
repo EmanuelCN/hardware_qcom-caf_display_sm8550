@@ -3028,6 +3028,21 @@ static SnapUsage GetSnapCpuUsage(uint64_t usage) {
   return cpu_usage;
 }
 
+// CamX writes linear data for flexible output formats even when the consumer
+// requests UBWC. Keep explicit formats and non-camera allocations unchanged.
+static SnapUsage GetCameraOutputUsage(SnapUsage usage, int hal_format) {
+  if (!(usage & SnapUsage::CAMERA_OUTPUT) ||
+      (hal_format != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED &&
+       hal_format != HAL_PIXEL_FORMAT_YCbCr_420_888)) {
+    return usage;
+  }
+
+  const uint64_t ubwc_flags = SnapUsage::QTI_ALLOC_UBWC | SnapUsage::QTI_PRIVATE_ALLOC_UBWC_PI |
+                              SnapUsage::QTI_ALLOC_UBWC_4R | SnapUsage::QTI_ALLOC_UBWC_L_8_TO_5 |
+                              SnapUsage::QTI_ALLOC_UBWC_L_2_TO_1;
+  return static_cast<SnapUsage>(usage & ~ubwc_flags);
+}
+
 SnapUsage GrallocSnapHelper::GetSnapUsage(uint64_t usage, int hal_format) {
   SnapUsage snap_usage = CPU_READ_NEVER;
 
@@ -3045,7 +3060,7 @@ SnapUsage GrallocSnapHelper::GetSnapUsage(uint64_t usage, int hal_format) {
     }
   }
 
-  return snap_usage;
+  return GetCameraOutputUsage(snap_usage, hal_format);
 }
 
 SnapUBWCVersion GrallocSnapHelper::GetSnapUBWCVersion(UBWC_Version version) {
@@ -7194,7 +7209,7 @@ SnapUsage GrallocSnapHelperLegacy::GetSnapUsage(uint64_t usage, int hal_format) 
     }
   }
 
-  return snap_usage;
+  return GetCameraOutputUsage(snap_usage, hal_format);
 }
 
 SnapUBWCVersion GrallocSnapHelperLegacy::GetSnapUBWCVersion(UBWC_Version version) {
