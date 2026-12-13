@@ -99,6 +99,26 @@ static void *SnapAddressToPointer(SnapAddress &addr) {
   return reinterpret_cast<void *>(addr.addressPointer);
 }
 
+// Sony's camera middleware reads the base from the imported handle after lock().
+// SnapAlloc maps a private copy. Check its single-view ABI before updating the client.
+static void MirrorLockedBaseToClientHandle(native_handle_t *client, const SnapHandle *snap,
+                                           uint64_t base) {
+  constexpr size_t kBaseOffset = 0x58;  // Single-view SnapHandleProperties::base
+  constexpr int kNumFds = 2;
+  constexpr int kMinInts = (kBaseOffset + sizeof(base) - sizeof(native_handle_t)) / sizeof(int) -
+                           kNumFds;
+  if (!base || client->numFds != kNumFds || snap->num_fds != kNumFds ||
+      client->numInts != snap->num_ints || client->numInts < kMinInts) {
+    return;
+  }
+
+  uint64_t mapped_base;
+  memcpy(&mapped_base, reinterpret_cast<const char *>(snap) + kBaseOffset, sizeof(mapped_base));
+  if (mapped_base == base) {
+    memcpy(reinterpret_cast<char *>(client) + kBaseOffset, &base, sizeof(base));
+  }
+}
+
 GrallocSnapHelper *GrallocSnapHelper::GetInstance() {
   static mutex s_lock;
   lock_guard<mutex> obj(s_lock);
@@ -367,6 +387,7 @@ int GrallocSnapHelper::Lock(native_handle_t *gr_hnd, uint64_t gr_usage,
 
     if (status == SnapError::NONE) {
       *base_addr = ret_addr.addressPointer;
+      MirrorLockedBaseToClientHandle(gr_hnd, hnd, ret_addr.addressPointer);
       return SnapError::NONE;
     } else {
       ALOGE("%s: Failed to lock via SnapAlloc. Error code: %d", __FUNCTION__, status);
@@ -3465,6 +3486,7 @@ int GrallocSnapHelperLegacy::Lock(native_handle_t *gr_hnd, uint64_t gr_usage,
                                     acquire_fence, &ret_addr);
     if (status == SnapError::NONE) {
       *base_addr = ret_addr.addressPointer;
+      MirrorLockedBaseToClientHandle(gr_hnd, hnd, ret_addr.addressPointer);
       return SnapError::NONE;
     } else {
       ALOGE("%s: Failed to lock via SnapAlloc. Error code: %d", __FUNCTION__, status);
