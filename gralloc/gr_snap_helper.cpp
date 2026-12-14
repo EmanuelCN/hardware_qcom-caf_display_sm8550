@@ -4432,22 +4432,34 @@ SnapError GrallocSnapHelperLegacy::YuvPlaneInfoHelper(SnapHandle *hnd, bool hidl
                                                       SnapDescriptor *buf_des,
                                                       bool check_metadata_set,
                                                       int32_t *mapper_return) {
-  auto error = SnapError::BAD_VALUE;
-  SnapBufferLayout snap_buffer_layout = {};
   if (gralloc_in_set != nullptr) {
     return SnapError::UNSUPPORTED;
   }
-  if (gralloc_out_get != nullptr) {
-    error = snapmapper_->GetMetadata(*hnd, SnapMetadataType::PLANE_LAYOUTS, &snap_buffer_layout);
+  if (!hnd || !gralloc_out_get) {
+    return SnapError::BAD_VALUE;
   }
+
+  SnapBufferLayout snap_buffer_layout = {};
+  auto error = snapmapper_->GetMetadata(*hnd, SnapMetadataType::PLANE_LAYOUTS, &snap_buffer_layout);
   error = CheckMetadataSet(SnapMetadataType::PLANE_LAYOUTS, error, check_metadata_set);
-  std::vector<GrallocPlaneLayout> gr_plane_layouts;
-  ConvertSnapBufferlayoutToGrallocPlaneLayout(hnd, buf_des, snap_buffer_layout, &gr_plane_layouts);
-  android_ycbcr outYCbCr[2] = {};
-  uint64_t base_addr = 0;
-  if (hnd != nullptr) {
-    auto status = snapmapper_->GetMetadata(*hnd, SnapMetadataType::BASE_ADDRESS, &base_addr);
+  if (error != SnapError::NONE) {
+    return error;
   }
+
+  std::vector<GrallocPlaneLayout> gr_plane_layouts;
+  int status = ConvertSnapBufferlayoutToGrallocPlaneLayout(hnd, buf_des, snap_buffer_layout,
+                                                           &gr_plane_layouts);
+  if (status != SnapError::NONE) {
+    return static_cast<SnapError>(status);
+  }
+
+  uint64_t base_addr = 0;
+  error = snapmapper_->GetMetadata(*hnd, SnapMetadataType::BASE_ADDRESS, &base_addr);
+  if (error != SnapError::NONE) {
+    return error;
+  }
+
+  android_ycbcr outYCbCr[2] = {};
   ConvertGrallocPlaneLayoutToAndroidYCbCr(base_addr, gr_plane_layouts, outYCbCr);
   qti_ycbcr layout[2] = {};
   for (int i = 0; i < 2; i++) {

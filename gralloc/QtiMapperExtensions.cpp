@@ -247,7 +247,7 @@ Return<void> QtiMapperExtensions::getYuvPlaneInfo(void *buffer, getYuvPlaneInfo_
   hidl_vec<YCbCrLayout> layout;
   layout.resize(2);
   if (snap_helper_->IsSnapAllocEnabled()) {
-    qti_ycbcr yuv_plane_info[2];
+    qti_ycbcr yuv_plane_info[2] = {};
     int snap_ret = snap_helper_->GetMetadata(reinterpret_cast<native_handle_t *>(buffer),
                                              QTI_YUV_PLANE_INFO, &yuv_plane_info, false);
     err = (snap_ret == 0) ? Error::NONE : Error::BAD_BUFFER;
@@ -261,7 +261,7 @@ Return<void> QtiMapperExtensions::getYuvPlaneInfo(void *buffer, getYuvPlaneInfo_
     }
   } else {
     auto hnd = static_cast<private_handle_t *>(buffer);
-    android_ycbcr yuv_plane_info[2];
+    android_ycbcr yuv_plane_info[2] = {};
     if (buffer != nullptr && private_handle_t::validate(hnd) == 0) {
       if (gralloc::GetYUVPlaneInfo(hnd, yuv_plane_info) == 0) {
         err = Error::NONE;
