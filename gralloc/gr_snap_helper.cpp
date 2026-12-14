@@ -4443,13 +4443,13 @@ SnapError GrallocSnapHelperLegacy::YuvPlaneInfoHelper(SnapHandle *hnd, bool hidl
   error = CheckMetadataSet(SnapMetadataType::PLANE_LAYOUTS, error, check_metadata_set);
   std::vector<GrallocPlaneLayout> gr_plane_layouts;
   ConvertSnapBufferlayoutToGrallocPlaneLayout(hnd, buf_des, snap_buffer_layout, &gr_plane_layouts);
-  android_ycbcr outYCbCr[2];
+  android_ycbcr outYCbCr[2] = {};
   uint64_t base_addr = 0;
   if (hnd != nullptr) {
     auto status = snapmapper_->GetMetadata(*hnd, SnapMetadataType::BASE_ADDRESS, &base_addr);
   }
   ConvertGrallocPlaneLayoutToAndroidYCbCr(base_addr, gr_plane_layouts, outYCbCr);
-  qti_ycbcr layout[2];
+  qti_ycbcr layout[2] = {};
   for (int i = 0; i < 2; i++) {
     layout[i].y = outYCbCr[i].y;
     layout[i].cr = outYCbCr[i].cr;
@@ -4458,14 +4458,6 @@ SnapError GrallocSnapHelperLegacy::YuvPlaneInfoHelper(SnapHandle *hnd, bool hidl
     layout[i].cStride = static_cast<uint32_t>(outYCbCr[i].cstride);
     layout[i].chromaStep = static_cast<uint32_t>(outYCbCr[i].chroma_step);
   }
-  uint64_t yOffset = (reinterpret_cast<uint64_t>(layout[0].y) - base_addr);
-  uint64_t crOffset = (reinterpret_cast<uint64_t>(layout[0].cr) - base_addr);
-  uint64_t cbOffset = (reinterpret_cast<uint64_t>(layout[0].cb) - base_addr);
-  ALOGD_IF(enable_logs_,
-           " %s: layout: y: %" PRIu64 " , cr: %" PRIu64 " , cb: %" PRIu64
-           " , yStride: %d, cStride: %d, chromaStep: %d ",
-           __FUNCTION__, yOffset, crOffset, cbOffset, layout[0].yStride, layout[0].cStride,
-           layout[0].chromaStep);
   if (hidl_bytestream) {
     if (qtigralloc::encodeYUVPlaneInfoMetadata(
             layout, static_cast<hidl_vec<uint8_t> *>(gralloc_out_get)) != GrallocError::NONE) {
@@ -6795,6 +6787,8 @@ int GrallocSnapHelperLegacy::ConvertGrallocPlaneLayoutToAndroidYCbCr(
         uint64_t sampleIncrementInBytes;
         auto type = static_cast<GrallocPlaneLayoutComponentType>(planeLayoutComponent.type.value);
         switch (type) {
+          // Legacy getYuvPlaneInfo reports a RAW buffer's only plane in the Y fields.
+          case GrallocPlaneLayoutComponentType::RAW:
           case GrallocPlaneLayoutComponentType::Y: {
             outYCbCr->y = reinterpret_cast<void *>(tmpData);
             outYCbCr->ystride = planeLayout.strideInBytes;
