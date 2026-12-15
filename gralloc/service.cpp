@@ -84,6 +84,7 @@ int main(int, char **) {
   // composer blobs); it forwards to the AIDL allocator registered above.
   configureRpcThreadpool(4, true /*callerWillJoin*/);
   android::sp<IQtiAllocator4> service4 = new QtiAllocator4(allocator);
+  android::hardware::setMinSchedulerPolicy(service4, SCHED_FIFO, 1);
   if (service4->registerAsService() != android::OK) {
     ALOGE("Cannot register QTI Allocator 4 service");
     return -EINVAL;
